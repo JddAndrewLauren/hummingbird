@@ -1,0 +1,86 @@
+solid pot-110mm
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 0 95
+      vertex 0 110 95
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 110 95
+      vertex 0 110 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 110 0 0
+      vertex 110 110 0
+      vertex 110 110 95
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 110 0 0
+      vertex 110 110 95
+      vertex 110 0 95
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 110 0 0
+      vertex 110 0 95
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 110 0 95
+      vertex 0 0 95
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 110 0
+      vertex 0 110 95
+      vertex 110 110 95
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 110 0
+      vertex 110 110 95
+      vertex 110 110 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 110 0
+      vertex 110 110 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 110 110 0
+      vertex 110 0 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 95
+      vertex 110 0 95
+      vertex 110 110 95
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 95
+      vertex 110 110 95
+      vertex 0 110 95
+    endloop
+  endfacet
+endsolid pot-110mm

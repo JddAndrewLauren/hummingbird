@@ -1,0 +1,62 @@
+/* The print library's page (#926), on the design system's tokens only
+   (src/design/tokens/, copied from client/web under a drift gate). The look
+   follows tools/print-library-prototype's front page. */
+
+button { font: inherit; color: inherit; cursor: pointer; }
+.screen { min-height: 100vh; display: flex; flex-direction: column; }
+
+/* --- the header, after client/web's shell header ----------------------- */
+.hb-header { display: flex; align-items: center; gap: var(--space-5); padding: var(--space-7) var(--gutter-page) var(--space-6); }
+.wordmark { font: var(--weight-bold) 19px/1 var(--font-display); letter-spacing: var(--tracking-display); color: var(--text-primary);
+  padding-right: var(--space-5); border-right: 1px solid var(--border-default); white-space: nowrap; }
+.wordmark span { color: var(--text-brand); }
+.hb-header-title { flex: 1; min-width: 0; font: var(--type-h1); letter-spacing: var(--tracking-heading); }
+.badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--radius-sm); background: var(--surface-quiet);
+  font: var(--type-meta); letter-spacing: var(--tracking-meta); text-transform: uppercase; color: var(--text-secondary); white-space: nowrap; }
+.iconbtn { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: var(--radius-control); background: transparent;
+  color: var(--text-secondary); transition: background var(--dur-fast) var(--ease-flit), color var(--dur-fast) var(--ease-flit); }
+.iconbtn:hover { background: var(--surface-quiet); color: var(--text-primary); }
+.iconbtn:active { transform: scale(var(--press-scale)); }
+
+/* --- the front page ---------------------------------------------------- */
+.main { flex: 1; padding: 0 var(--gutter-page) var(--space-12); }
+.order-bar { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding-bottom: var(--space-6); }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default); background: var(--surface-card); font: var(--type-body-sm); color: var(--text-secondary);
+  transition: transform var(--dur-fast) var(--ease-hover), border-color var(--dur-fast) var(--ease-flit); }
+.chip:hover { border-color: var(--border-strong); transform: translateY(var(--lift-hover)); }
+.chip:active { transform: scale(var(--press-scale)); }
+.chip.on { background: var(--surface-inverse); color: var(--text-inverse); border-color: transparent; }
+.empty { color: var(--text-secondary); max-width: 72ch; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-6); align-items: start; }
+.card { background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); box-shadow: var(--shadow-1); }
+.project-card { padding: var(--space-6); display: grid; gap: 10px; min-width: 0; }
+.project-card .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.project-card h3 { font: var(--type-h3); min-width: 0; overflow-wrap: anywhere; }
+.project-card p { font: var(--type-body-sm); color: var(--text-secondary); }
+.clamp2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+
+.stats { display: flex; flex-wrap: wrap; gap: 6px 14px; font: var(--type-body-sm); color: var(--text-secondary); }
+.stats span { display: inline-flex; align-items: center; gap: 5px; }
+.stats svg { flex: none; stroke-width: 1.75; }
+.stats b { color: var(--text-primary); font-weight: var(--weight-bold); }
+.depth { display: grid; gap: 6px; }
+.ticks { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; }
+.ticks i { height: 5px; border-radius: 3px; background: var(--border-default); }
+.ticks i.on { background: var(--text-secondary); }
+
+/* --- status: the write-up's vocabulary on the stage colours ------------- */
+.pill { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-pill); flex: none;
+  font: var(--type-meta); letter-spacing: var(--tracking-meta); text-transform: uppercase; white-space: nowrap; }
+.st-idea { color: var(--stage-triage); background: var(--stage-triage-bg); }
+.st-researching { color: var(--stage-grilling); background: var(--stage-grilling-bg); }
+.st-designing { color: var(--stage-ready); background: var(--stage-ready-bg); }
+.st-printing { color: var(--stage-progress); background: var(--stage-progress-bg); }
+.st-done { color: var(--stage-done); background: var(--stage-done-bg); }
+.st-shelved, .st-none { color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border-default); }
+
+@media (max-width: 640px) {
+  .hb-header { flex-wrap: wrap; gap: var(--space-3) var(--space-5); }
+  .hb-header-title { flex-basis: 100%; order: 3; }
+}

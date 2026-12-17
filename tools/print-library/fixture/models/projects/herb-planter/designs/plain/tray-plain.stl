@@ -1,0 +1,86 @@
+solid tray-plain
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 0 10
+      vertex 0 120 10
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 120 10
+      vertex 0 120 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 120 0 0
+      vertex 120 120 0
+      vertex 120 120 10
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 120 0 0
+      vertex 120 120 10
+      vertex 120 0 10
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 120 0 0
+      vertex 120 0 10
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 120 0 10
+      vertex 0 0 10
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 120 0
+      vertex 0 120 10
+      vertex 120 120 10
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 120 0
+      vertex 120 120 10
+      vertex 120 120 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 120 0
+      vertex 120 120 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 120 120 0
+      vertex 120 0 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 10
+      vertex 120 0 10
+      vertex 120 120 10
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 10
+      vertex 120 120 10
+      vertex 0 120 10
+    endloop
+  endfacet
+endsolid tray-plain

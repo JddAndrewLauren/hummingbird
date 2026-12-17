@@ -1,0 +1,86 @@
+solid pot-plain
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 0 90
+      vertex 0 100 90
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 100 90
+      vertex 0 100 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 100 0 0
+      vertex 100 100 0
+      vertex 100 100 90
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 100 0 0
+      vertex 100 100 90
+      vertex 100 0 90
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 100 0 0
+      vertex 100 0 90
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 100 0 90
+      vertex 0 0 90
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 100 0
+      vertex 0 100 90
+      vertex 100 100 90
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 100 0
+      vertex 100 100 90
+      vertex 100 100 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 100 0
+      vertex 100 100 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 100 100 0
+      vertex 100 0 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 90
+      vertex 100 0 90
+      vertex 100 100 90
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 90
+      vertex 100 100 90
+      vertex 0 100 90
+    endloop
+  endfacet
+endsolid pot-plain

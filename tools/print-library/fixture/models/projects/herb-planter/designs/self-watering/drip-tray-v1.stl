@@ -1,0 +1,86 @@
+solid drip-tray-v1
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 0 18
+      vertex 0 140 18
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 140 18
+      vertex 0 140 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 140 0 0
+      vertex 140 140 0
+      vertex 140 140 18
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 140 0 0
+      vertex 140 140 18
+      vertex 140 0 18
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 140 0 0
+      vertex 140 0 18
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 140 0 18
+      vertex 0 0 18
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 140 0
+      vertex 0 140 18
+      vertex 140 140 18
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 140 0
+      vertex 140 140 18
+      vertex 140 140 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 140 0
+      vertex 140 140 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 140 140 0
+      vertex 140 0 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 18
+      vertex 140 0 18
+      vertex 140 140 18
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 18
+      vertex 140 140 18
+      vertex 0 140 18
+    endloop
+  endfacet
+endsolid drip-tray-v1

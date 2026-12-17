@@ -1,0 +1,35 @@
+# The invented fixture's dates, applied by `src/fixture.rs` each time it
+# builds a fresh copy: when each project's folder was committed to the
+# fixture notebook's git history, and the modification time given to each of
+# its model files in the synced model folder. Days, UTC; noon is used.
+#
+# Chosen so each of the page's three orders puts a different project first:
+# nearest the printer -> cable-tidy (the only `printing`), most in it ->
+# herb-planter, recent -> phone-stand, whose last commit is old but whose
+# synced model files are the newest thing in the library.
+
+[projects.spool-holder]
+committed = "2026-02-14"
+models_modified = "2026-02-14"
+
+[projects.phone-stand]
+committed = "2026-03-20"
+models_modified = "2026-12-10"
+
+[projects.drawer-labels]
+committed = "2026-07-01"
+
+[projects.tool-wall]
+committed = "2026-08-30"
+models_modified = "2026-08-30"
+
+[projects.herb-planter]
+committed = "2026-09-03"
+models_modified = "2026-09-03"
+
+[projects.lamp-shade]
+committed = "2026-10-05"
+
+[projects.cable-tidy]
+committed = "2026-12-01"
+models_modified = "2026-11-30"
