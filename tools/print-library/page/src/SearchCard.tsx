@@ -70,7 +70,10 @@ export function SearchCard({ library, onPick, onClose }: SearchCardProps) {
       const r = trigger.getBoundingClientRect();
       const top = r.bottom + GAP;
       card.current.style.top = `${top}px`;
-      card.current.style.right = `${Math.max(0, innerWidth - r.right)}px`;
+      // Under the button, but never past the window's left edge: New (#929)
+      // sits to the button's right, so on a narrow window the card shifts.
+      const fit = innerWidth - card.current.offsetWidth - GAP;
+      card.current.style.right = `${Math.max(0, Math.min(innerWidth - r.right, fit))}px`;
       card.current.style.maxHeight = `${innerHeight - top - BOTTOM_ROOM}px`;
     };
     measure();
