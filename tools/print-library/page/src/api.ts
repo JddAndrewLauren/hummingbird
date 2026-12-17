@@ -61,6 +61,14 @@ export function updateGroup(project: Project, id: string, patch: GroupPatch, rev
   return send("PATCH", `${base(project)}/groups/${encodeURIComponent(id)}`, { revision, ...patch });
 }
 
+/** What a flag write names: the project itself, one group, or one model (#932). */
+export type FlagTarget = { group: string } | { model: string } | Record<string, never>;
+
+/** Stars or archives; an absent flag is left alone (#932). */
+export function setFlags(project: Project, target: FlagTarget, flags: { starred?: boolean; archived?: boolean }): Promise<Written> {
+  return send("PATCH", `${base(project)}/flags`, { revision: project.tree.revision, ...target, ...flags });
+}
+
 export interface NewWanted {
   name: string;
   source: string | null;

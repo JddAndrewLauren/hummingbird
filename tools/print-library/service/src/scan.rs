@@ -11,7 +11,8 @@
 //!
 //! - **models**: distinct model stems under the project's folder in the
 //!   **synced model folder** (`box.stl` and `box.3mf` are one model, plan
-//!   #924's "a model is a stem"). The main clone's own copies are not
+//!   #924's "a model is a stem"), live ones only (#932): an archived model,
+//!   or one inside an archived group, is listed but not counted. The main clone's own copies are not
 //!   counted: git ignores them, and gather puts them in the synced folder.
 //! - **sources**: files in the main clone's project folder whose extension
 //!   is on [`SOURCE_EXTENSIONS`].
@@ -43,7 +44,10 @@
 //! reads it: its groups, wanted models and missing entries, and the
 //! revision a write must name. Each model's **group** is the group its entry
 //! places it in, `null` at the top level (and always for a loose folder's
-//! models). Search indexes groups from here.
+//! models). Search indexes groups from here. Since #932 each model also
+//! carries its entry's **starred** and **archived** flags, and the tree the
+//! project's own and each group's: the scan returns archived things, marked,
+//! so the page can show and restore them.
 //!
 //! **changed** is the newest of the project's last commit in the main clone
 //! (`git log -1 -- projects/<id>`) and the newest modification time of its
@@ -121,6 +125,9 @@ pub struct Model {
     pub preview: Option<String>,
     /// The group its `library.yaml` entry places it in; `None` is the top level.
     pub group: Option<String>,
+    /// Its entry's flags (#932); `false` without one.
+    pub starred: bool,
+    pub archived: bool,
 }
 
 /// One file of a model, in the synced model folder.
@@ -282,8 +289,12 @@ pub fn project(main_clone: &Path, models: &Path, id: &str) -> io::Result<Option<
         let stems = model_list.iter().map(|m| m.path.clone()).collect();
         let (tree, placed) = groups::view(&groups::read(&folder)?, &stems);
         for m in &mut model_list {
-            m.group = placed.get(&m.path).cloned();
+            if let Some(at) = placed.get(&m.path) {
+                (m.group, m.starred, m.archived) = (at.group.clone(), at.starred, at.archived);
+            }
         }
+        let gone = groups::gone_groups(&tree);
+        let live = model_list.iter().filter(|m| groups::is_live(placed.get(&m.path), &gone)).count();
         let mut sources = Vec::new();
         walk(&folder, &mut |file, name| {
             if has_extension(name, SOURCE_EXTENSIONS) {
@@ -302,7 +313,7 @@ pub fn project(main_clone: &Path, models: &Path, id: &str) -> io::Result<Option<
             sections: w.sections,
             words: w.words,
             front_matter: w.front_matter,
-            counts: Counts { models: model_list.len(), sources: sources.len(), log: w.log_entries, links: w.links },
+            counts: Counts { models: live, sources: sources.len(), log: w.log_entries, links: w.links },
             changed: last_commit(main_clone, &path).max(newest_model),
             next_step: w.next_step,
             models: model_list,
@@ -337,7 +348,7 @@ fn group(files: Vec<(String, std::path::PathBuf)>) -> Vec<Model> {
                 Some((f, n)) => (f.to_string(), n.to_string()),
                 None => (String::new(), path.clone()),
             };
-            Model { path, name, folder, formats, preview, group: None }
+            Model { path, name, folder, formats, preview, group: None, starred: false, archived: false }
         })
         .collect()
 }
