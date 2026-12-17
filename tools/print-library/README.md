@@ -4,19 +4,25 @@ A local tool over the operator's private 3D printing notebook (plan #924).
 The notebook repo stays the truth: this tool reads and writes files, holds
 no database of record, and never calls hummingbird's authority.
 
-Today it is one binary with one command, **gather**. Later slices add the
-page, served on loopback only.
+It is one binary with two jobs, **gather** and **serve**, and a page:
 
 ```
 tools/print-library/
   Cargo.toml     its own cargo workspace (joins neither client/ nor server/)
   service/       the `print-library` binary
+  page/          the page: React + TypeScript + Vite, built into page/dist
+  fixture/       an invented library, for the tests and the demo rig
 ```
 
-CI: `.github/workflows/print-library.yml` runs `cargo clippy --workspace
---all-targets -- -D warnings` and `cargo test --workspace` here on every PR
-that touches this folder. Tests run on an invented fixture notebook built by
-`service/tests/gather.rs`, never on the real one.
+CI: `.github/workflows/print-library.yml` runs, on every PR that touches
+this folder (or the web's design tokens and fonts the page copies):
+
+- in `tools/print-library`: `cargo clippy --workspace --all-targets -- -D
+  warnings` and `cargo test --workspace`;
+- in `tools/print-library/page`: `pnpm install --frozen-lockfile`, `pnpm
+  test`, `pnpm run typecheck` and `pnpm run build`.
+
+Tests run on the invented fixture library, never on the real notebook.
 
 ## Glossary
 
@@ -36,6 +42,11 @@ glossary and is not this tool's.
   ignores these, so each exists only in the checkout that made it.
 - **Synced model folder**: one folder (in Dropbox) that mirrors the
   notebook's relative paths and holds the model files the repo does not.
+- **Write-up**: a project's `README.md`. Its front matter holds the
+  **status** (`idea`, `researching`, `designing`, `printing`, `done`,
+  `shelved`) and the tags; its `## ` headings are its **sections**.
+- **Model**: a model file's path without its extension. `box.stl` and
+  `box.3mf` are one model in two formats.
 
 ## Configuration
 
@@ -47,7 +58,7 @@ in this repo. The paths below are made up:
 main_clone = "/Users/someone/notebook"            # the notebook's main clone
 checkouts = "/Users/someone/notebook-checkouts"   # the folder holding its other checkouts
 models = "/Users/someone/Synced/notebook-models"  # the synced model folder
-port = 4925                                       # optional: the page's port, for later slices
+port = 4925                                       # optional: the page's port (default 4925)
 ```
 
 Each path must be a readable folder; a missing or unreadable one stops the
@@ -96,3 +107,59 @@ Running it again straight after copies nothing.
 
 A run that finds nothing usually means a path in the config points at the
 wrong folder; the report's first line names every checkout it walked.
+
+## Serve: the page
+
+```sh
+cd tools/print-library/page && pnpm install && pnpm build   # once, and after each change to the page
+cd tools/print-library && cargo run --release -- serve      # http://127.0.0.1:4925/
+```
+
+`serve` reads the config above and serves the page on
+`http://127.0.0.1:<port>/`, the port being `--port`, else the config's
+`port`, else 4925. The page is one screen: every project as a card (title,
+status, description, counts, a six-tick bar for which of the write-up's
+Goal, Parts, Research, Models, Log and Next step sections exist, the word
+count and when it last changed), in one of three orders. The order is kept
+in the URL (`?order=nearest|most|recent`); light or dark is kept in the
+browser.
+
+- **Nearest the printer**: by status, printing first and shelved last; a
+  missing status sits with idea. Ties go to the project with more in it.
+- **Most in it**: models, sources, log entries and links, plus a point per
+  hundred words.
+- **Recent**: the project's newest commit, or a newer model file in the
+  synced model folder.
+
+A write-up with no front matter, or front matter that is never closed, still
+gets a card with what could be read (`service/src/writeup.rs`).
+
+**Loopback only.** The service binds `127.0.0.1`, refuses a request whose
+`Host` is not a loopback name with its own port, and refuses a write whose
+`Origin` is not its own page (`service/src/server.rs`). It reads the
+notebook and writes nothing.
+
+The one route: `GET /api/projects`, every project as `service/src/scan.rs`
+describes it, read from disk on every request.
+
+The page's design tokens (`page/src/design/tokens/`) and webfonts
+(`page/public/fonts/`) are byte-for-byte copies of client/web's, made by
+`pnpm copy-design`; `page/src/design/drift.test.ts` fails when they drift.
+
+## Demo: the fixture library
+
+```sh
+cd tools/print-library && cargo run --release -- demo     # http://127.0.0.1:4926/
+```
+
+`demo` builds a fresh copy of `fixture/` in a new temp folder (a git repo
+dated from `fixture/history.toml`, a synced model folder, a config naming
+them) and serves it. It never reads the real notebook. The fixture is made
+up: one large project with designs, parts, variations and iterations, a few
+flat ones, one write-up with no front matter and one whose front matter is
+never closed.
+
+Two rigs in `docs/agents/rigs.yaml` run the page: `print-library-demo`
+(the fixture, fresh on every start) and `print-library-live` (the
+operator's real notebook through their own config, on port 4927 so it runs
+beside an installed copy; agents never start it).

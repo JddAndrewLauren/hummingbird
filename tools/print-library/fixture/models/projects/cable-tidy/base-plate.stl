@@ -1,0 +1,86 @@
+solid base-plate
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 0 4
+      vertex 0 30 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 30 4
+      vertex 0 30 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 120 0 0
+      vertex 120 30 0
+      vertex 120 30 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 120 0 0
+      vertex 120 30 4
+      vertex 120 0 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 120 0 0
+      vertex 120 0 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 120 0 4
+      vertex 0 0 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 30 0
+      vertex 0 30 4
+      vertex 120 30 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 30 0
+      vertex 120 30 4
+      vertex 120 30 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 30 0
+      vertex 120 30 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 120 30 0
+      vertex 120 0 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 4
+      vertex 120 0 4
+      vertex 120 30 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 4
+      vertex 120 30 4
+      vertex 0 30 4
+    endloop
+  endfacet
+endsolid base-plate

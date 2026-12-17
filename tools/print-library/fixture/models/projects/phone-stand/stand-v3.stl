@@ -1,0 +1,86 @@
+solid stand-v3
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 0 4
+      vertex 0 50 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 50 4
+      vertex 0 50 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 70 0 0
+      vertex 70 50 0
+      vertex 70 50 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 70 0 0
+      vertex 70 50 4
+      vertex 70 0 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 70 0 0
+      vertex 70 0 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 70 0 4
+      vertex 0 0 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 50 0
+      vertex 0 50 4
+      vertex 70 50 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 50 0
+      vertex 70 50 4
+      vertex 70 50 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 50 0
+      vertex 70 50 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 70 50 0
+      vertex 70 0 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 4
+      vertex 70 0 4
+      vertex 70 50 4
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 4
+      vertex 70 50 4
+      vertex 0 50 4
+    endloop
+  endfacet
+endsolid stand-v3

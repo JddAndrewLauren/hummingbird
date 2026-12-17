@@ -1,0 +1,86 @@
+solid hook-50mm
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 0 30
+      vertex 0 6 30
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 6 30
+      vertex 0 6 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 50 0 0
+      vertex 50 6 0
+      vertex 50 6 30
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 50 0 0
+      vertex 50 6 30
+      vertex 50 0 30
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 50 0 0
+      vertex 50 0 30
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 50 0 30
+      vertex 0 0 30
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 6 0
+      vertex 0 6 30
+      vertex 50 6 30
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 6 0
+      vertex 50 6 30
+      vertex 50 6 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 0 6 0
+      vertex 50 6 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 0
+      vertex 50 6 0
+      vertex 50 0 0
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 30
+      vertex 50 0 30
+      vertex 50 6 30
+    endloop
+  endfacet
+  facet normal 0 0 0
+    outer loop
+      vertex 0 0 30
+      vertex 50 6 30
+      vertex 0 6 30
+    endloop
+  endfacet
+endsolid hook-50mm

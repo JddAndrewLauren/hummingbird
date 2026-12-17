@@ -12,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
-
-[dev-dependencies]
+serde_json = "1"
+tiny_http = "0.12"
+# Also a runtime dependency: `print-library demo` builds its fixture copy in a
+# fresh temp folder.
 tempfile = "3"
