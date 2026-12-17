@@ -3,6 +3,12 @@
 // a line (Cmd/Ctrl+Enter a paragraph), leaving the field saves too, and
 // Escape puts the old text back. Nothing is written when the text is
 // unchanged. A refused save puts the old text back; whoever saved says why.
+//
+// `base` (#935) is what the edit was based on (the `library.yaml` revision
+// for a group's text): it is taken when the field opens and handed to
+// `onSave`, so a redraw from an outside change while the field is open does
+// not move the save onto the new file, and the service refuses the save
+// instead of overwriting what changed.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 export interface EditableProps {
@@ -11,14 +17,21 @@ export interface EditableProps {
   placeholder: string;
   /** What is edited, for the field's label: `Name`, `Description`. */
   label: string;
-  onSave: (value: string) => Promise<void>;
+  onSave: (value: string, base?: string) => Promise<void>;
+  /** What the edit is based on, taken when the field opens. */
+  base?: string;
   as?: "h2" | "p";
   multiline?: boolean;
   className?: string;
 }
 
-export function Editable({ value, placeholder, label, onSave, as: Tag = "p", multiline = false, className = "" }: EditableProps) {
+export function Editable({ value, placeholder, label, onSave, base, as: Tag = "p", multiline = false, className = "" }: EditableProps) {
   const [draft, setDraft] = useState<string | null>(null);
+  const opened = useRef<string | undefined>(undefined);
+  const open = () => {
+    opened.current = base;
+    setDraft(value);
+  };
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const editing = draft !== null;
   useEffect(() => {
@@ -29,7 +42,7 @@ export function Editable({ value, placeholder, label, onSave, as: Tag = "p", mul
     if (draft === null) return;
     const next = draft.trim();
     setDraft(null);
-    if (next !== value.trim()) onSave(next).catch(() => {});
+    if (next !== value.trim()) onSave(next, opened.current).catch(() => {});
   };
   const key = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
@@ -55,11 +68,11 @@ export function Editable({ value, placeholder, label, onSave, as: Tag = "p", mul
       role="button"
       tabIndex={0}
       title={`Edit ${label.toLowerCase()}`}
-      onClick={() => setDraft(value)}
+      onClick={open}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          setDraft(value);
+          open();
         }
       }}
     >

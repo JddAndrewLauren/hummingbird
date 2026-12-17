@@ -22,6 +22,12 @@
 // on its page, the reader's Edit writes a document's markdown, and New on
 // the front page starts a project. After each of those the library is read
 // again; a refused one reads it again too and says so above the page.
+//
+// Outside edits redraw the page in place (#935, `live.ts`): each change
+// notice refetches the scan and replaces `library` and nothing else, so the
+// route, scroll, open sheets, the Archived switch and anything being typed
+// stay where they are, stars and archive flags changed on disk are drawn
+// afresh, and an open reader reads its document again.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Acts } from "./Acts";
 import { createGroup, createWanted, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Written } from "./api";
@@ -30,6 +36,7 @@ import { count } from "./format";
 import { Header } from "./Header";
 import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
+import { createRefresher, fetchScanText, watchChanges } from "./live";
 import { Reader } from "./Reader";
 import { SearchCard } from "./SearchCard";
 import { isEditable, isSearchHotkey, type Hit } from "./search";
@@ -70,12 +77,31 @@ export function App() {
   const [creating, setCreating] = useState(false);
   /** What the last write came to, when it is worth saying (#931). */
   const [notice, setNotice] = useState<string | null>(null);
+  const [changes, setChanges] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
 
-  const reload = useCallback(() => fetchLibrary().then(setLibrary, (e: Error) => setError(e.message)), []);
+  // One refresher for the change notices (#935) and the page's own writes
+  // (#931): it reads the scan, and redraws only when it changed.
+  const refresh = useMemo(
+    () =>
+      createRefresher(
+        fetchScanText,
+        (text) => {
+          setLibrary(JSON.parse(text) as Library);
+          setError(null);
+        },
+        (e) => setError(e.message),
+      ),
+    [],
+  );
+  const reload = refresh;
   useEffect(() => {
-    reload();
-  }, [reload]);
+    void refresh();
+    return watchChanges(() => {
+      setChanges((n) => n + 1);
+      void refresh();
+    });
+  }, [refresh]);
   useEffect(() => applyTheme(theme, false), [theme]);
   useEffect(() => {
     const pop = () => setRoute(parseRoute(location.search));
@@ -200,8 +226,8 @@ export function App() {
       throw e;
     }
   };
-  const editGroup = async (id: string, patch: GroupPatch) => {
-    if (project) await write(() => updateGroup(project, id, patch));
+  const editGroup = async (id: string, patch: GroupPatch, revision?: string) => {
+    if (project) await write(() => updateGroup(project, id, patch, revision));
   };
   const add = async (r: NewRequest) => {
     if (!project) return;
@@ -356,7 +382,7 @@ export function App() {
           }
         />
       )}
-      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} onWritten={reload} />}
+      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} changes={changes} onWritten={reload} />}
       {creating && <NewProjectCard onCreate={create} onClose={() => setCreating(false)} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>

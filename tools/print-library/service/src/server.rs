@@ -1,6 +1,6 @@
-//! The loopback server: the scan route, the file route, the doc route and
-//! the built page (#926, #927, #928), the group writes (#929) and the
-//! write-up writes (#931).
+//! The loopback server: the scan route, the file route, the doc route, the
+//! change stream and the built page (#926, #927, #928, #935), and the group
+//! writes (#929) and the write-up writes (#931).
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -24,6 +24,11 @@
 //! - `GET /api/file/<path>`: one model file from the **synced model folder**,
 //!   `<path>` being its repo-relative path, percent-encoded (#927). Read-only
 //!   (any other method is 405) and confined to that folder, see [`model_file`].
+//! - `GET /api/events`: the change stream (#935), server-sent events. Each
+//!   run of changes in the main clone or the synced model folder is one
+//!   `change` event whose data is its sequence number (`crate::watch` says
+//!   what counts); a `: keep` comment every [`KEEPALIVE`] finds pages that
+//!   went away. The page answers an event by refetching `/api/projects`.
 //! - `GET /api/doc/<path>`: one document from the **main clone**, `<path>`
 //!   being its repo-relative path, percent-encoded (#928): a markdown file's
 //!   raw text, or an image a document shows. Read-only and confined to the
@@ -71,11 +76,18 @@
 //!   `index.html`. 503 when the page has not been built.
 //!
 //! [`handle`] decides every answer and touches no socket, so the rules are
-//! tested without one; [`serve`] is the loop around it.
+//! tested without one; [`serve`] is the loop around it. For the change
+//! stream `handle` answers [`Reply::events`] and `serve` holds the socket
+//! open on its own thread, one per open page; every other answer is written
+//! and closed on the loop.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::json;
@@ -84,6 +96,14 @@ use crate::edit::{self, Field};
 use crate::files::{self, WriteError};
 use crate::new_project::{self, NewError};
 use crate::{groups, scan};
+use crate::watch::{self, Hub};
+
+/// The change stream's content type: an answer with it is a stream to hold
+/// open, not a body to send.
+pub const EVENT_STREAM: &str = "text/event-stream";
+/// How often an idle change stream writes a comment, to find a page that
+/// went away.
+pub const KEEPALIVE: Duration = Duration::from_secs(15);
 
 /// What the server serves.
 #[derive(Debug, Clone)]
@@ -114,6 +134,11 @@ pub struct Reply {
 }
 
 impl Reply {
+    /// The answer to `GET /api/events`: `serve` streams it.
+    pub fn events() -> Reply {
+        Reply { status: 200, content_type: EVENT_STREAM, body: Vec::new() }
+    }
+
     fn text(status: u16, body: &str) -> Reply {
         Reply { status, content_type: "text/plain; charset=utf-8", body: body.as_bytes().to_vec() }
     }
@@ -179,6 +204,12 @@ pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>
             }
             Err(e) => Reply::text(500, &format!("scan failed: {e}")),
         };
+    }
+    if path == "/api/events" {
+        if method != "GET" {
+            return Reply::text(405, "method not allowed");
+        }
+        return Reply::events();
     }
     if let Some(rel) = path.strip_prefix("/api/file/") {
         if method != "GET" && method != "HEAD" {
@@ -587,8 +618,11 @@ fn content_type(path: &Path) -> &'static str {
     }
 }
 
-/// Serves `site` on `127.0.0.1:<port>` until the process ends.
+/// Serves `site` on `127.0.0.1:<port>` until the process ends, watching its
+/// main clone and synced model folder for the change stream.
 pub fn serve(site: Site) -> io::Result<()> {
+    let hub = Arc::new(Hub::default());
+    let _watch = watch::start(&[&site.main_clone, &site.models], Arc::clone(&hub)).map_err(io::Error::other)?;
     let server = tiny_http::Server::http(("127.0.0.1", site.port)).map_err(io::Error::other)?;
     println!("print-library: serving http://127.0.0.1:{}/", site.port);
     // One request at a time: a write's read, check and rename are never
@@ -608,6 +642,12 @@ pub fn serve(site: Site) -> io::Result<()> {
         let _ = io::Read::read_to_end(&mut io::Read::take(request.as_reader(), MAX_BODY as u64 + 1), &mut body);
         let url = request.url().to_string();
         let reply = handle_with_body(&site, &method, &url, host.as_deref(), origin.as_deref(), &body);
+        if reply.status == 200 && reply.content_type == EVENT_STREAM {
+            let changes = hub.subscribe();
+            let writer = request.into_writer();
+            thread::spawn(move || stream(writer, changes));
+            continue;
+        }
         let head = |k: &str, v: &str| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("static header");
         let body = if method == "HEAD" { Vec::new() } else { reply.body };
         let response = tiny_http::Response::from_data(body)
@@ -619,4 +659,28 @@ pub fn serve(site: Site) -> io::Result<()> {
         let _ = request.respond(response);
     }
     Ok(())
+}
+
+/// Writes the change stream to one page until it goes away. The response is
+/// written by hand, not through `tiny_http::Response`, so that each event
+/// leaves at once instead of waiting in a chunk buffer.
+fn stream(mut out: Box<dyn Write + Send>, changes: std::sync::mpsc::Receiver<u64>) {
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {EVENT_STREAM}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nretry: 1000\n\n"
+    );
+    if out.write_all(head.as_bytes()).and_then(|()| out.flush()).is_err() {
+        return;
+    }
+    loop {
+        let chunk = match changes.recv_timeout(KEEPALIVE) {
+            Ok(seq) => format!("event: change\ndata: {seq}\n\n"),
+            Err(RecvTimeoutError::Timeout) => ": keep\n\n".to_string(),
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        // A write that fails means the page went away; dropping `changes`
+        // takes it off the hub at the next notice.
+        if out.write_all(chunk.as_bytes()).and_then(|()| out.flush()).is_err() {
+            return;
+        }
+    }
 }

@@ -308,6 +308,18 @@ the file as it is now, when the file changed on disk since; the routes'
 bodies are in `service/src/server.rs`'s header. The scan's projects carry
 their write-up's `revision`.
 
+- `GET /api/events`: the change stream (#935), server-sent events. The
+  service watches the main clone and the synced model folder and sends one
+  `change` event per run of changes (a checkout or a gather run is one), so
+  an open page refetches the scan and redraws in place: same project, same
+  scroll, same open sheet, nothing typed lost. Git's own folder and editor
+  temp files never count (`service/src/watch.rs`); a refetch that answers
+  what the page already shows draws nothing (`page/src/live.ts`). A run
+  that lasts longer than two seconds (a large gather) sends a notice every
+  two seconds while it lasts. An edit left open across a redraw still
+  saves against the `library.yaml` it was opened on, so an outside change
+  to that file is refused when the edit is saved, never overwritten.
+
 The page's design tokens (`page/src/design/tokens/`) and webfonts
 (`page/public/fonts/`) are byte-for-byte copies of client/web's, made by
 `pnpm copy-design`; `page/src/design/drift.test.ts` fails when they drift.

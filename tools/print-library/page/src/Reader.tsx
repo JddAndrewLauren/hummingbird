@@ -84,6 +84,8 @@ export interface ReaderProps {
   /** Told after the document was written from the editor (#931), so the
    * page can read the library again. */
   onWritten?: (path: string) => void;
+  /** Counts the change notices (#935): a new count reads the document again, keeping the old text until it arrives. */
+  changes?: number;
 }
 
 type Loaded = ({ path: string } & Editing) | { path: string; error: string };
@@ -95,19 +97,26 @@ interface Refused {
   mine: string;
 }
 
-export function Reader({ path, title, hrefFor, onOpen, onClose, onWritten }: ReaderProps) {
+export function Reader({ path, title, hrefFor, onOpen, onClose, onWritten, changes = 0 }: ReaderProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
+  // The text and revision the open editor was based on: taken when Edit opens it,
+  // never from a later read, so a change notice (#935) that reads the file
+  // again while it is open cannot make Done overwrite that change.
+  const [base, setBase] = useState<{ revision: string; text: string } | null>(null);
   const editing = draft !== null;
 
+  // A new path closes the editor; a change notice only reads the file again.
   useEffect(() => {
-    let live = true;
     setDraft(null);
     setError(null);
     setRefused(null);
+  }, [path]);
+  useEffect(() => {
+    let live = true;
     readSource(path).then(
       (doc) => live && setLoaded({ ...doc, path }),
       (e: Error) => live && setLoaded({ path, error: e.message }),
@@ -115,7 +124,7 @@ export function Reader({ path, title, hrefFor, onOpen, onClose, onWritten }: Rea
     return () => {
       live = false;
     };
-  }, [path]);
+  }, [path, changes]);
 
   // Escape leaves the editor without saving; with no editor open it closes.
   useEffect(() => {
@@ -137,17 +146,18 @@ export function Reader({ path, title, hrefFor, onOpen, onClose, onWritten }: Rea
     if (!doc) return;
     setRefused(null);
     setError(null);
+    setBase({ revision: doc.revision, text: doc.text });
     setDraft(doc.text);
   };
   const done = () => {
     if (!doc || draft === null || saving) return;
-    if (draft === doc.text) {
+    if (draft === (base?.text ?? doc.text)) {
       setDraft(null);
       return;
     }
     setSaving(true);
     setError(null);
-    writeSource(path, doc.revision, draft).then(
+    writeSource(path, base?.revision ?? doc.revision, draft).then(
       (written) => {
         setSaving(false);
         setLoaded({ ...doc, ...written });

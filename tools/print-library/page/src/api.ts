@@ -56,8 +56,9 @@ export interface GroupPatch {
   state?: "current";
 }
 
-export function updateGroup(project: Project, id: string, patch: GroupPatch): Promise<Written> {
-  return send("PATCH", `${base(project)}/groups/${encodeURIComponent(id)}`, { revision: project.tree.revision, ...patch });
+/** `revision` is the one the edit started from (#935), so an outside change since is refused, not overwritten. */
+export function updateGroup(project: Project, id: string, patch: GroupPatch, revision = project.tree.revision): Promise<Written> {
+  return send("PATCH", `${base(project)}/groups/${encodeURIComponent(id)}`, { revision, ...patch });
 }
 
 /** What a flag write names: the project itself, one group, or one model (#932). */
