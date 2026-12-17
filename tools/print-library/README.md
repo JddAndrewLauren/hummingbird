@@ -47,6 +47,14 @@ glossary and is not this tool's.
   `shelved`) and the tags; its `## ` headings are its **sections**.
 - **Model**: a model file's path without its extension. `box.stl` and
   `box.3mf` are one model in two formats.
+- **Group**: a named set of models and groups inside one project, nested to
+  any depth, recorded in the project's `library.yaml`. Each is one of five
+  **kinds**: **design** (alternative takes on the whole thing), **part**
+  (printed together), **variation** (pick the one that fits), **iteration**
+  (the latest replaces the earlier: one is **current**, the rest
+  **superseded**) or a plain **group**.
+- **Wanted model**: a model with a name and an optional source link but no
+  file yet.
 
 ## Configuration
 
@@ -138,13 +146,26 @@ Since #927 a card also carries a strip of up to four model thumbnails, and
 opens its project: the write-up's header (status, tags, description and
 next step, read-only) over every model as a card (thumbnail, name,
 formats; a model with no STL says so instead). A model is a stem (see the
-glossary); groups come later, so the list is flat. Clicking a model opens
+glossary). Clicking a model opens
 the **viewer** over the page: orbit and zoom, its size in millimetres (the
 bounding box, in the file's own units), its files with size and age as
 download links, and the project's sources. Below the front page's grid,
 **loose model folders** list model files in the synced folder that sit
 under no project. Where the page is lives in the URL (`?project=<id>`,
 `&model=<stem>`), so back, the wordmark and the breadcrumb all return.
+
+Since #929 a project page is an **outline** of the project's groups on the
+left (each row folding, with a live count of the models and wanted models
+below it), **breadcrumbs** across the top, and the open level on the right:
+the project's top level, or a group with its name, description, kind, a
+part's status and an iteration's state, each edited where it is shown.
+Under it come its child groups as cards, sectioned by kind with the kind's
+meaning, then the files directly in it, its wanted models, and entries
+whose file is gone (shown as missing). **New** (the header's button, or
+`c`) adds a group or a wanted model inside the open project; its default
+follows the page: the kind the level already holds most of, the next level
+down in an empty group (design, part, variation, iteration), a model where
+files already are. The open group is in the URL (`&group=<id>`).
 
 Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen
@@ -153,7 +174,8 @@ every thumbnail, one at a time and only as its card nears the screen
 **Loopback only.** The service binds `127.0.0.1`, refuses a request whose
 `Host` is not a loopback name with its own port, and refuses a write whose
 `Origin` is not its own page (`service/src/server.rs`). It reads the
-notebook and writes nothing.
+notebook and writes one kind of file there, each project's `library.yaml`
+(below); model files are never written, moved or deleted.
 
 The routes:
 
@@ -166,6 +188,66 @@ The routes:
   (encoded or not), a file that is not a model file, or a link that
   resolves outside the folder is refused with 403. Sources in the main
   clone are named on the page, never served.
+- `POST /api/projects/<id>/groups`, `PATCH /api/projects/<id>/groups/<group>`
+  and `POST /api/projects/<id>/wanted` (#929): create a group, change one,
+  add a wanted model. Each JSON body names the `revision` of the project's
+  `library.yaml` the page read; each answers the project scanned afresh.
+  409 when the file changed on disk since (nothing is written; the page
+  reloads), 422 for a request that is wrong.
+
+## library.yaml
+
+A project's groups live in `library.yaml` in its folder in the main clone
+(`service/src/groups.rs` is the reader and writer). A project without one
+has every model at its top level; the first group created from the page
+writes it. Version 1:
+
+```yaml
+version: 1                # required; another version is not read
+starred: false            # the project's own flags (used by a later slice)
+archived: false
+groups:                   # array order is display order
+  - id: g4k7q2x           # generated, stable, never changed: a rename keeps it
+    name: Box
+    kind: part            # design | part | variation | iteration | group
+    parent: null          # another group's id, or null for the top level
+    note: null            # its description
+    state: null           # iteration only: current | superseded
+    status: null          # part only, optional: idea, researching, designing, printing, done, shelved
+    starred: false
+    archived: false
+models:                   # only models placed somewhere; an unlisted model sits at the top level
+  - path: projects/example/models/box-85mm   # repo-relative stem, no extension
+    group: g4k7q2x
+    name: null            # display-name override (shown for a missing entry)
+    note: null
+    starred: false
+    archived: false
+wanted:                   # models with no file yet
+  - id: w9m2c4d
+    name: Lid
+    source: null          # an http(s) link, or null for an own design
+    group: g4k7q2x
+```
+
+- **Iterations.** Among the iterations under one parent exactly one is
+  current. A new iteration is the current one; making one current makes its
+  siblings superseded; a group that becomes an iteration is superseded if a
+  sibling is already current; if the current one stops being an iteration,
+  the last remaining sibling takes over. The current one is never
+  superseded directly: another is made current.
+- **Read tolerantly.** A `parent` or `group` naming nothing, or parents that
+  loop, show at the top level; the file is left as it is. An entry whose
+  model file is gone is kept, written back untouched, and shown as missing.
+  Keys this version does not know are kept.
+- **Never overwritten blind.** A file that does not parse, or names another
+  version, shows its models at the top level with the reason, and refuses
+  every write until it is fixed by hand. A write against a file that
+  changed on disk since the page read it is refused and writes nothing. A
+  write goes to a temporary file beside it and is renamed over it, so it
+  is whole or absent. Comments in a hand-edited file do not survive a write
+  from the page.
+- **Models are never moved on disk.** A group is a view over the files.
 
 The page's design tokens (`page/src/design/tokens/`) and webfonts
 (`page/public/fonts/`) are byte-for-byte copies of client/web's, made by
@@ -181,8 +263,10 @@ cd tools/print-library && cargo run --release -- demo     # http://127.0.0.1:492
 dated from `fixture/history.toml`, a synced model folder, a config naming
 them) and serves it. It never reads the real notebook. The fixture is made
 up: one large project with designs, parts, variations and iterations (and
-one model with no STL), a few flat ones, one write-up with no front matter,
-one whose front matter is never closed, and two loose model folders.
+one model with no STL), its `library.yaml` nesting them with an empty part,
+a wanted model and an entry whose file is gone; a few flat ones; one
+write-up with no front matter, one whose front matter is never closed; and
+two loose model folders.
 
 Two rigs in `docs/agents/rigs.yaml` run the page: `print-library-demo`
 (the fixture, fresh on every start) and `print-library-live` (the

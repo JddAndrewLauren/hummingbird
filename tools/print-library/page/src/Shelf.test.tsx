@@ -18,6 +18,7 @@ const p = (id: string, over: Partial<Project>): Project => ({
   words: 50,
   front_matter: "ok",
   counts: { models: 0, sources: 0, log: 0, links: 0 },
+  tree: { revision: "absent", error: null, groups: [], wanted: [], missing: [] },
   changed: NOW / 1000 - 30 * DAY,
   next_step: "",
   models: [],

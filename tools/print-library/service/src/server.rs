@@ -1,5 +1,5 @@
 //! The loopback server: the scan route, the file route and the built page
-//! (#926, #927).
+//! (#926, #927), and the group writes (#929).
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -8,10 +8,10 @@
 //!   (`127.0.0.1`, `localhost`, `[::1]`) with the port it is serving on, so a
 //!   page on another origin cannot reach it through DNS rebinding;
 //! - it refuses (403) any request that could write (anything but `GET`,
-//!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's. No route
-//!   writes yet; the rule is in place for the slices that add them.
+//!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
-//! It holds no hummingbird token and never calls the authority.
+//! It writes nothing but each project's `library.yaml` (#929), and holds no
+//! hummingbird token and never calls the authority.
 //!
 //! Routes:
 //!
@@ -20,6 +20,19 @@
 //! - `GET /api/file/<path>`: one model file from the **synced model folder**,
 //!   `<path>` being its repo-relative path, percent-encoded (#927). Read-only
 //!   (any other method is 405) and confined to that folder, see [`model_file`].
+//! - The group writes (#929), each a JSON body naming the `revision` of the
+//!   project's `library.yaml` it was based on (`tree.revision` in the scan),
+//!   each answering `{"project": <the project, scanned afresh>}` plus the
+//!   new `id` when one was made. The rules are `crate::groups`'s:
+//!   - `POST /api/projects/<id>/groups` `{revision, name, kind, parent?, note?}`;
+//!   - `PATCH /api/projects/<id>/groups/<group>` `{revision, name?, note?,
+//!     kind?, status?, state?}`;
+//!   - `POST /api/projects/<id>/wanted` `{revision, name, source?, group?}`.
+//!
+//!   409 when the file changed on disk since that revision, or cannot be
+//!   read (nothing is written either way: the page reloads); 404 for a
+//!   project or group that is not there; 422 for a request that is wrong;
+//!   413 for a body over [`MAX_BODY`].
 //! - anything else under `/api/`: 404.
 //! - every other `GET`: a file from the built page (`page/dist`), `/` being
 //!   `index.html`. 503 when the page has not been built.
@@ -31,7 +44,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use crate::scan;
+use crate::{groups, scan};
 
 /// What the server serves.
 #[derive(Debug, Clone)]
@@ -70,8 +83,17 @@ pub fn is_loopback_host(host: &str, port: u16) -> bool {
     p.parse::<u16>() == Ok(port) && matches!(name.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "[::1]")
 }
 
-/// Answers one request. `host` and `origin` are the headers, if sent.
+/// The largest request body a write route reads.
+pub const MAX_BODY: usize = 64 * 1024;
+
+/// Answers one request with no body. `host` and `origin` are the headers,
+/// if sent.
 pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: Option<&str>) -> Reply {
+    handle_with_body(site, method, url, host, origin, b"")
+}
+
+/// Answers one request, `body` being what it sent (the write routes read it).
+pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>, origin: Option<&str>, body: &[u8]) -> Reply {
     let Some(host) = host.filter(|h| is_loopback_host(h, site.port)) else {
         return Reply::text(421, "refused: this service answers only on loopback");
     };
@@ -99,6 +121,9 @@ pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: 
         }
         return model_file(&site.models, rel);
     }
+    if let Some(rest) = path.strip_prefix("/api/projects/") {
+        return group_write(site, method, rest, body);
+    }
     if path.starts_with("/api/") {
         return Reply::text(404, "no such route");
     }
@@ -106,6 +131,70 @@ pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: 
         return Reply::text(405, "method not allowed");
     }
     static_file(&site.page, path)
+}
+
+#[derive(serde::Deserialize)]
+struct Based<T> {
+    revision: String,
+    #[serde(flatten)]
+    change: T,
+}
+
+/// The group writes, `rest` being the path after `/api/projects/`.
+fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
+    let parts: Vec<&str> = rest.split('/').collect();
+    let route = match (method, parts.as_slice()) {
+        ("POST", [_, "groups"]) => "group",
+        ("PATCH", [_, "groups", _]) => "patch",
+        ("POST", [_, "wanted"]) => "wanted",
+        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"]) => return Reply::text(405, "method not allowed"),
+        _ => return Reply::text(404, "no such route"),
+    };
+    let Some(id) = percent_decode(parts[0]).filter(|id| scan::is_project_id(id)) else {
+        return Reply::text(404, "no such project");
+    };
+    let dir = site.main_clone.join(scan::PROJECTS_DIR).join(&id);
+    if !dir.join("README.md").is_file() {
+        return Reply::text(404, "no such project");
+    }
+    if body.len() > MAX_BODY {
+        return Reply::text(413, "the request body is too large");
+    }
+    fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<Based<T>, Reply> {
+        serde_json::from_slice(body).map_err(|e| Reply::text(422, &format!("the request body is wrong: {e}")))
+    }
+    let made = match route {
+        "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(Some)),
+        "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(Some)),
+        _ => {
+            let Some(group) = percent_decode(parts[2]) else { return Reply::text(404, "no such group") };
+            parse::<groups::GroupPatch>(body).map(|b| groups::update_group(&dir, &b.revision, &group, b.change).map(|()| None))
+        }
+    };
+    let made = match made {
+        Err(reply) => return reply,
+        Ok(Ok(made)) => made,
+        Ok(Err(e)) => {
+            let status = match e {
+                groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
+                groups::WriteError::NoGroup(_) => 404,
+                groups::WriteError::Invalid(_) => 422,
+                groups::WriteError::Io(_) => 500,
+            };
+            return Reply::text(status, &e.to_string());
+        }
+    };
+    match scan::project(&site.main_clone, &site.models, &id) {
+        Ok(Some(project)) => {
+            let mut json = serde_json::json!({ "project": project });
+            if let Some(made) = made {
+                json["id"] = made.into();
+            }
+            Reply { status: if route == "patch" { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
+        }
+        Ok(None) => Reply::text(404, "no such project"),
+        Err(e) => Reply::text(500, &format!("scan failed: {e}")),
+    }
 }
 
 /// One model file from the synced folder `models`, by its percent-encoded
@@ -202,7 +291,9 @@ fn content_type(path: &Path) -> &'static str {
 pub fn serve(site: Site) -> io::Result<()> {
     let server = tiny_http::Server::http(("127.0.0.1", site.port)).map_err(io::Error::other)?;
     println!("print-library: serving http://127.0.0.1:{}/", site.port);
-    for request in server.incoming_requests() {
+    // One request at a time: a write's read, check and rename are never
+    // interleaved with another's.
+    for mut request in server.incoming_requests() {
         let header = |name: &'static str| {
             request
                 .headers()
@@ -212,7 +303,11 @@ pub fn serve(site: Site) -> io::Result<()> {
         };
         let (host, origin) = (header("Host"), header("Origin"));
         let method = request.method().as_str().to_string();
-        let reply = handle(&site, &method, request.url(), host.as_deref(), origin.as_deref());
+        let mut body = Vec::new();
+        // Read one byte past the limit, so an oversized body is refused (413), not cut.
+        let _ = io::Read::read_to_end(&mut io::Read::take(request.as_reader(), MAX_BODY as u64 + 1), &mut body);
+        let url = request.url().to_string();
+        let reply = handle_with_body(&site, &method, &url, host.as_deref(), origin.as_deref(), &body);
         let head = |k: &str, v: &str| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("static header");
         let body = if method == "HEAD" { Vec::new() } else { reply.body };
         let response = tiny_http::Response::from_data(body)

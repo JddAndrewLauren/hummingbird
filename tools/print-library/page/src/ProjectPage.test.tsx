@@ -16,6 +16,7 @@ const model = (name: string, exts: string[]): Model => ({
   folder: dir,
   formats: exts.map((ext) => ({ ext, path: `${dir}/${name}.${ext}`, size: 1483, modified: NOW / 1000 - 3 * 86_400 })),
   preview: exts.includes("stl") ? `${dir}/${name}.stl` : null,
+  group: null,
 });
 
 const models = [
@@ -37,6 +38,7 @@ const project: Project = {
   words: 300,
   front_matter: "ok",
   counts: { models: models.length, sources: 2, log: 0, links: 0 },
+  tree: { revision: "absent", error: null, groups: [], wanted: [], missing: [] },
   changed: NOW / 1000,
   next_step: "Print the 110 mm pot in PETG.",
   models,
