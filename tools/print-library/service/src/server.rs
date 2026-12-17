@@ -1,5 +1,6 @@
 //! The loopback server: the scan route, the file route, the doc route and
-//! the built page (#926, #927, #928), and the write-up writes (#931).
+//! the built page (#926, #927, #928), the group writes (#929) and the
+//! write-up writes (#931).
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -10,9 +11,10 @@
 //! - it refuses (403) any request that could write (anything but `GET`,
 //!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
-//! It writes only markdown in the main clone (#931): a write-up's fields, a
-//! write-up's or a note's whole text, and a new project's write-up. Every
-//! write obeys the safe-write rule (`crate::files`). It holds no
+//! It writes each project's `library.yaml` (#929) and markdown in the main
+//! clone (#931): a write-up's fields, a write-up's or a note's whole text,
+//! and a new project's write-up. Every write obeys the safe-write rule
+//! (`crate::groups`, `crate::files`). It holds no
 //! hummingbird token and never calls the authority.
 //!
 //! Routes:
@@ -27,6 +29,19 @@
 //!   raw text, or an image a document shows. Read-only and confined to the
 //!   main clone the way the file route is to the synced folder, see
 //!   [`document`].
+//! - The group writes (#929), each a JSON body naming the `revision` of the
+//!   project's `library.yaml` it was based on (`tree.revision` in the scan),
+//!   each answering `{"project": <the project, scanned afresh>}` plus the
+//!   new `id` when one was made. The rules are `crate::groups`'s:
+//!   - `POST /api/projects/<id>/groups` `{revision, name, kind, parent?, note?}`;
+//!   - `PATCH /api/projects/<id>/groups/<group>` `{revision, name?, note?,
+//!     kind?, status?, state?}`;
+//!   - `POST /api/projects/<id>/wanted` `{revision, name, source?, group?}`.
+//!
+//!   409 when the file changed on disk since that revision, or cannot be
+//!   read (nothing is written either way: the page reloads); 404 for a
+//!   project or group that is not there; 422 for a request that is wrong;
+//!   413 for a body over [`MAX_BODY`].
 //! - `GET /api/source/<path>`: a markdown document's raw text for editing
 //!   (#931), as `{"path", "text", "revision", "editable"}`, confined like
 //!   the doc route. `editable` is whether `PUT` takes it: a write-up
@@ -64,7 +79,7 @@ use serde_json::json;
 use crate::edit::{self, Field};
 use crate::files::{self, WriteError};
 use crate::new_project::{self, NewError};
-use crate::scan;
+use crate::{groups, scan};
 
 /// What the server serves.
 #[derive(Debug, Clone)]
@@ -172,6 +187,9 @@ pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>
             return Reply::text(405, "method not allowed: documents are read-only here");
         }
         return document(&site.main_clone, rel);
+    }
+    if let Some(rest) = path.strip_prefix("/api/projects/") {
+        return group_write(site, method, rest, body);
     }
     if path.starts_with("/api/") {
         return Reply::text(404, "no such route");
@@ -325,6 +343,70 @@ fn new_project(site: &Site, body: &[u8]) -> Reply {
         Ok(id) => Reply::json(201, json!({ "path": format!("{}/{id}", scan::PROJECTS_DIR), "id": id })),
         Err(NewError::Write(e)) => write_error(e),
         Err(e) => Reply::text(422, &e.to_string()),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Based<T> {
+    revision: String,
+    #[serde(flatten)]
+    change: T,
+}
+
+/// The group writes, `rest` being the path after `/api/projects/`.
+fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
+    let parts: Vec<&str> = rest.split('/').collect();
+    let route = match (method, parts.as_slice()) {
+        ("POST", [_, "groups"]) => "group",
+        ("PATCH", [_, "groups", _]) => "patch",
+        ("POST", [_, "wanted"]) => "wanted",
+        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"]) => return Reply::text(405, "method not allowed"),
+        _ => return Reply::text(404, "no such route"),
+    };
+    let Some(id) = percent_decode(parts[0]).filter(|id| scan::is_project_id(id)) else {
+        return Reply::text(404, "no such project");
+    };
+    let dir = site.main_clone.join(scan::PROJECTS_DIR).join(&id);
+    if !dir.join("README.md").is_file() {
+        return Reply::text(404, "no such project");
+    }
+    if body.len() > MAX_BODY {
+        return Reply::text(413, "the request body is too large");
+    }
+    fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<Based<T>, Reply> {
+        serde_json::from_slice(body).map_err(|e| Reply::text(422, &format!("the request body is wrong: {e}")))
+    }
+    let made = match route {
+        "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(Some)),
+        "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(Some)),
+        _ => {
+            let Some(group) = percent_decode(parts[2]) else { return Reply::text(404, "no such group") };
+            parse::<groups::GroupPatch>(body).map(|b| groups::update_group(&dir, &b.revision, &group, b.change).map(|()| None))
+        }
+    };
+    let made = match made {
+        Err(reply) => return reply,
+        Ok(Ok(made)) => made,
+        Ok(Err(e)) => {
+            let status = match e {
+                groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
+                groups::WriteError::NoGroup(_) => 404,
+                groups::WriteError::Invalid(_) => 422,
+                groups::WriteError::Io(_) => 500,
+            };
+            return Reply::text(status, &e.to_string());
+        }
+    };
+    match scan::project(&site.main_clone, &site.models, &id) {
+        Ok(Some(project)) => {
+            let mut json = serde_json::json!({ "project": project });
+            if let Some(made) = made {
+                json["id"] = made.into();
+            }
+            Reply { status: if route == "patch" { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
+        }
+        Ok(None) => Reply::text(404, "no such project"),
+        Err(e) => Reply::text(500, &format!("scan failed: {e}")),
     }
 }
 

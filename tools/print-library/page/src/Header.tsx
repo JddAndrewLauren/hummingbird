@@ -2,8 +2,9 @@
 // wordmark, the page title, a count, and light/dark. Inside a project
 // (#927) the title is the project's and the wordmark is a way back to the
 // front page. Search (#928) sits on the right, where hummingbird puts it,
-// and its card hangs from the button. New (#931) starts a project from the
-// front page; inside a project it is not offered here yet (#929).
+// and its card hangs from the button. New sits beside it: inside a project
+// it adds a group or a wanted model (#929), on the front page it starts a
+// project (#931).
 import { Feather, Moon, Search, Sun } from "lucide-react";
 import { SEARCH_TRIGGER_ID } from "./SearchCard";
 import type { Theme } from "./theme";
@@ -19,7 +20,7 @@ export interface HeaderProps {
   onTheme: () => void;
   /** Opens the search card (#928); the `/` key does the same. */
   onSearch: () => void;
-  /** Opens New; absent, the button is not shown. */
+  /** Opens New (#929); absent, the button is not shown. */
   onNew?: () => void;
 }
 
@@ -50,6 +51,12 @@ export function Header({ title, badge, homeHref, onHome, theme, onTheme, onSearc
       <button type="button" className="iconbtn" id={SEARCH_TRIGGER_ID} onClick={onSearch} title="Search ( / )" aria-label="Search">
         <Search size={18} aria-hidden />
       </button>
+      {onNew && (
+        <button type="button" className="btn primary" id="new-trigger" onClick={onNew} title="New (c)" aria-keyshortcuts="c">
+          <Feather size={17} aria-hidden />
+          New
+        </button>
+      )}
       <button type="button" className="iconbtn" onClick={onTheme} title={`Switch to ${next}`} aria-label={`Switch to ${next}`}>
         {theme === "dark" ? <Sun size={18} aria-hidden /> : <Moon size={18} aria-hidden />}
       </button>

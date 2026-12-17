@@ -32,8 +32,9 @@
 
 use std::fmt;
 
-/// The write-up's status vocabulary, in the order the page offers it.
-pub const STATUSES: &[&str] = &["idea", "researching", "designing", "printing", "done", "shelved"];
+/// The write-up's status vocabulary, in the order the page offers it: the
+/// one list, which a part's status shares (#929).
+pub use crate::groups::STATUSES;
 
 /// The section the next step lives in.
 pub const NEXT_STEP: &str = "Next step";

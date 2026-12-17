@@ -27,10 +27,11 @@ const project: Project = {
   next_step: "",
   models: [],
   sources: [],
+  tree: { revision: "absent", error: null, groups: [], wanted: [], missing: [] },
 };
 
 const page = (onEdit?: () => Promise<void>) =>
-  renderToStaticMarkup(<ProjectPage project={project} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEdit={onEdit} />);
+  renderToStaticMarkup(<ProjectPage project={project} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEditWriteup={onEdit} />);
 
 describe("editing a write-up in place", () => {
   it("offers every field as editable", () => {
@@ -54,9 +55,9 @@ describe("editing a write-up in place", () => {
   });
 
   it("offers a write-up with no status the empty choice, and keeps an unknown one", () => {
-    const none = renderToStaticMarkup(<ProjectPage project={{ ...project, status: null }} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEdit={async () => {}} />);
+    const none = renderToStaticMarkup(<ProjectPage project={{ ...project, status: null }} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEditWriteup={async () => {}} />);
     expect(none).toContain('<option value="" selected="">no status</option>');
-    const odd = renderToStaticMarkup(<ProjectPage project={{ ...project, status: "paused" }} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEdit={async () => {}} />);
+    const odd = renderToStaticMarkup(<ProjectPage project={{ ...project, status: "paused" }} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEditWriteup={async () => {}} />);
     expect(odd).toContain('<option value="paused" selected="">paused</option>');
   });
 });

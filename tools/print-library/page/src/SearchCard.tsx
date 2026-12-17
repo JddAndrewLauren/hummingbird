@@ -6,8 +6,10 @@
 // Focus goes to the field on open and back where it was on close.
 import { Box, FolderKanban, ScrollText, Search as SearchIcon, X } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { KindIcon } from "./kinds";
 import type { Library } from "./library";
 import { searchLibrary, type Hit, type HitKind } from "./search";
+import { isKind, type Kind } from "./tree";
 
 /** The header's search button carries this id, so the card can hang from it. */
 export const SEARCH_TRIGGER_ID = "search-trigger";
@@ -16,7 +18,7 @@ const SHOWN = 12;
 const GAP = 8;
 const BOTTOM_ROOM = 24;
 
-const ICON: Record<HitKind, typeof Box> = { project: FolderKanban, model: Box, note: ScrollText };
+const ICON: Record<Exclude<HitKind, "group">, typeof Box> = { project: FolderKanban, model: Box, note: ScrollText };
 
 export interface SearchResultsProps {
   query: string;
@@ -26,20 +28,20 @@ export interface SearchResultsProps {
 
 /** The rows under the field. Pure, so the tests render it without a DOM. */
 export function SearchResults({ query, hits, onPick }: SearchResultsProps) {
-  if (!query.trim()) return <p className="hits-empty">Projects, models and notes, by name.</p>;
+  if (!query.trim()) return <p className="hits-empty">Projects, groups, models and notes, by name.</p>;
   if (hits.length === 0) return <p className="hits-empty">Nothing matches.</p>;
   return (
     <>
       <ul className="hits" role="listbox" aria-label="Results">
         {hits.slice(0, SHOWN).map((h, i) => {
-          const Icon = ICON[h.kind];
+          const Icon = h.kind === "group" ? null : ICON[h.kind];
           return (
             <li key={`${h.kind}:${h.target}`} role="option" aria-selected={i === 0}>
               <button type="button" className="hit" data-hit={h.kind} onClick={() => onPick(h)}>
-                <Icon size={16} aria-hidden />
+                {Icon ? <Icon size={16} aria-hidden /> : <KindIcon kind={isKind(h.groupKind ?? "") ? (h.groupKind as Kind) : "group"} />}
                 <span className="t">{h.title}</span>
                 <span className="s">{h.where}</span>
-                <span className="pill st-none">{h.kind}</span>
+                <span className="pill st-none">{h.groupKind ?? h.kind}</span>
               </button>
             </li>
           );
@@ -68,7 +70,10 @@ export function SearchCard({ library, onPick, onClose }: SearchCardProps) {
       const r = trigger.getBoundingClientRect();
       const top = r.bottom + GAP;
       card.current.style.top = `${top}px`;
-      card.current.style.right = `${Math.max(0, innerWidth - r.right)}px`;
+      // Under the button, but never past the window's left edge: New (#929)
+      // sits to the button's right, so on a narrow window the card shifts.
+      const fit = innerWidth - card.current.offsetWidth - GAP;
+      card.current.style.right = `${Math.max(0, Math.min(innerWidth - r.right, fit))}px`;
       card.current.style.maxHeight = `${innerHeight - top - BOTTOM_ROOM}px`;
     };
     measure();

@@ -3,7 +3,9 @@
 // notebook, with its models and sources, the loose model folders that
 // belong to no project, and the notebook's notes (#928). "Project" is the print library's word (its README's
 // glossary), never a hummingbird Project. Model files are read through the
-// file route (`fileUrl`), which serves the synced model folder only.
+// file route (`fileUrl`), which serves the synced model folder only. Since
+// #929 each project carries its `library.yaml` (`ProjectTree`), which
+// `api.ts` writes.
 
 export interface Counts {
   models: number;
@@ -34,6 +36,51 @@ export interface Model {
   formats: ModelFile[];
   /** The repo-relative path of its STL; `null` when it has none to draw. */
   preview: string | null;
+  /** The group its `library.yaml` entry places it in; `null` is the top level (#929). */
+  group: string | null;
+}
+
+/** One group in a project's `library.yaml` (#929). */
+export interface Group {
+  /** Generated and stable: a rename never changes it. */
+  id: string;
+  name: string;
+  kind: string;
+  /** Another group's id, or `null` for the project's top level. */
+  parent: string | null;
+  note: string | null;
+  /** Iterations only. */
+  state: "current" | "superseded" | null;
+  /** Parts only, optional: the write-up's status vocabulary. */
+  status: string | null;
+}
+
+/** A model with no file yet. */
+export interface Wanted {
+  id: string;
+  name: string;
+  /** A link, or `null` for an own design. */
+  source: string | null;
+  group: string | null;
+}
+
+/** A `library.yaml` entry whose model file is gone. Kept, shown as missing. */
+export interface Missing {
+  path: string;
+  name: string;
+  group: string | null;
+}
+
+/** A project's `library.yaml`, as the scan reads it. */
+export interface ProjectTree {
+  /** What a write names, so a file changed on disk since is never overwritten. */
+  revision: string;
+  /** Why the file cannot be read; while set, writes are refused. */
+  error: string | null;
+  /** In display order. */
+  groups: Group[];
+  wanted: Wanted[];
+  missing: Missing[];
 }
 
 export interface Source {
@@ -66,6 +113,8 @@ export interface Project {
   revision: string;
   models: Model[];
   sources: Source[];
+  /** Its groups (#929); search indexes them from here. */
+  tree: ProjectTree;
 }
 
 /** A note in the notebook's knowledge base or resources (#928). */

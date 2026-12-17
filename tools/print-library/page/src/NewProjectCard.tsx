@@ -41,7 +41,7 @@ export function NewProjectCard({ onCreate, onClose }: NewProjectCardProps) {
 
   return (
     <div className="scrim pops" onMouseDown={onClose}>
-      <form className="pop card" role="dialog" aria-label="New project" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
+      <form className="pop card new-card" role="dialog" aria-label="New project" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
         <label className="field big">
           <Feather size={18} aria-hidden />
           <input ref={input} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Name the project" aria-label="Title" autoComplete="off" />

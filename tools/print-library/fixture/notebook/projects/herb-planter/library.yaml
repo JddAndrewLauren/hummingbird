@@ -1,0 +1,129 @@
+# The invented fixture's tree (#929): two designs, the self-watering one
+# holding parts, variations, a pair of iterations, an empty part (Saucer),
+# a wanted model, and in the plain design an entry whose file is gone.
+version: 1
+starred: false
+archived: false
+groups:
+  - id: g4sw01
+    name: Self-watering
+    kind: design
+    parent: null
+    note: A wick draws water up from a hidden reservoir. The one being printed.
+    state: null
+    status: null
+    starred: false
+    archived: false
+  - id: g4pl02
+    name: Plain
+    kind: design
+    parent: null
+    note: A plain pot in a tray, for herbs that dislike wet roots.
+    state: null
+    status: null
+    starred: false
+    archived: false
+  - id: g4pt03
+    name: Pot
+    kind: part
+    parent: g4sw01
+    note: One size per herb.
+    state: null
+    status: designing
+    starred: false
+    archived: false
+  - id: g4v904
+    name: 90 mm
+    kind: variation
+    parent: g4pt03
+    note: Basil and thyme.
+    state: null
+    status: null
+    starred: false
+    archived: false
+  - id: g4v105
+    name: 110 mm
+    kind: variation
+    parent: g4pt03
+    note: null
+    state: null
+    status: null
+    starred: false
+    archived: false
+  - id: g4v306
+    name: 130 mm
+    kind: variation
+    parent: g4pt03
+    note: For the parsley.
+    state: null
+    status: null
+    starred: false
+    archived: false
+  - id: g4rs07
+    name: Reservoir
+    kind: part
+    parent: g4sw01
+    note: Holds about 400 ml; PETG since the first one leaked.
+    state: null
+    status: designing
+    starred: false
+    archived: false
+  - id: g4wk08
+    name: Wick holder
+    kind: part
+    parent: g4sw01
+    note: null
+    state: null
+    status: idea
+    starred: false
+    archived: false
+  - id: g4dt09
+    name: Drip tray
+    kind: part
+    parent: g4sw01
+    note: null
+    state: null
+    status: designing
+    starred: false
+    archived: false
+  - id: g4i110
+    name: v1 first try
+    kind: iteration
+    parent: g4dt09
+    note: Too tall for the cupboard lip.
+    state: superseded
+    status: null
+    starred: false
+    archived: false
+  - id: g4i211
+    name: v2 6 mm lower
+    kind: iteration
+    parent: g4dt09
+    note: Fits under the cupboard lip.
+    state: current
+    status: null
+    starred: false
+    archived: false
+  - id: g4sc12
+    name: Saucer
+    kind: part
+    parent: g4sw01
+    note: Not started.
+    state: null
+    status: null
+    starred: false
+    archived: false
+models:
+  - { path: projects/herb-planter/designs/self-watering/pot-90mm, group: g4v904, name: null, note: null, starred: false, archived: false }
+  - { path: projects/herb-planter/designs/self-watering/pot-110mm, group: g4v105, name: null, note: null, starred: false, archived: false }
+  - { path: projects/herb-planter/designs/self-watering/pot-130mm, group: g4v306, name: null, note: null, starred: false, archived: false }
+  - { path: projects/herb-planter/designs/self-watering/reservoir, group: g4rs07, name: null, note: null, starred: false, archived: false }
+  - { path: projects/herb-planter/designs/self-watering/lid, group: g4rs07, name: null, note: null, starred: false, archived: false }
+  - { path: projects/herb-planter/designs/self-watering/wick-holder, group: g4wk08, name: null, note: null, starred: false, archived: false }
+  - { path: projects/herb-planter/designs/self-watering/drip-tray-v1, group: g4i110, name: null, note: null, starred: false, archived: false }
+  - { path: projects/herb-planter/designs/self-watering/drip-tray-v2, group: g4i211, name: null, note: null, starred: false, archived: false }
+  - { path: projects/herb-planter/designs/plain/pot-plain, group: g4pl02, name: null, note: null, starred: false, archived: false }
+  - { path: projects/herb-planter/designs/plain/tray-plain, group: g4pl02, name: null, note: null, starred: false, archived: false }
+  - { path: projects/herb-planter/designs/plain/saucer-plain, group: g4pl02, name: Saucer (plain), note: null, starred: false, archived: false }
+wanted:
+  - { id: w4wc13, name: Wick clip, source: "https://example.com/wick-clip", group: g4wk08 }

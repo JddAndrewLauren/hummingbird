@@ -24,16 +24,10 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The revision of a file's bytes: FNV-1a over them, and their length.
-/// Not a security measure; it only has to change when the bytes do.
-pub fn revision(bytes: &[u8]) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in bytes {
-        hash ^= u64::from(*b);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{hash:016x}-{}", bytes.len())
-}
+/// The revision of a file's bytes: FNV-1a over them, and their length,
+/// the same one `library.yaml`'s writes name (#929). Not a security
+/// measure; it only has to change when the bytes do.
+pub use crate::groups::revision;
 
 /// Why a write did not happen.
 #[derive(Debug)]

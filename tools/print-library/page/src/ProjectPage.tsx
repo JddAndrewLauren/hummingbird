@@ -1,25 +1,36 @@
-// Inside one project (#927): the breadcrumb back to the front page, the
-// write-up's header (title, status, tags, description, next step), a way
-// to read the whole write-up in the reader (#928), and every model as a
-// card in one flat list (groups are a later slice). Since #931 each of the
-// header's fields is edited where it is shown (`onEdit`): click, type,
-// Enter or click away to save, Escape to cancel; the status is a choice
-// from the write-up's vocabulary and the next step a markdown text box
-// (Cmd/Ctrl+Enter or click away saves it). Pure: it draws what it is given,
-// so the tests render it without a server; `onEdit` absent draws it
-// read-only.
-import { BookOpen, ChevronRight } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+// Inside one project (#927, #929): the breadcrumbs across the top, the
+// outline of its groups on the left, and on the right the open level: the
+// project's top level (the write-up's header, with a way to read the whole
+// write-up in the reader, #928) or a group (its
+// name, description, kind, a part's status and an iteration's state, each
+// edited in place). Under either: its child groups as cards, sectioned by
+// kind with the kind's one-line meaning, then the files directly in it,
+// the wanted models (no file yet) and the entries whose file is gone.
+// Pure: it draws what it is given, so the tests render it without a server;
+// `onEdit` absent draws it read-only.
+//
+// Since #931 the write-up's header is edited where it is shown too
+// (`onEditWriteup`): its title, status, tags, description and next step.
+// Click, type, Enter or click away to save, Escape to cancel; the status is
+// a choice from the write-up's vocabulary and the next step a markdown text
+// box (Cmd/Ctrl+Enter or click away saves it).
+import { BookOpen, ChevronRight, FilePlus2, FileX2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { GroupPatch } from "./api";
 import { Editable } from "./Editable";
 import { count } from "./format";
-import type { Model, Project } from "./library";
+import { GroupCard } from "./GroupCard";
+import { KindIcon, StatePill } from "./kinds";
+import type { Missing, Model, Project, Wanted } from "./library";
 import { ModelGrid } from "./ModelCard";
+import { Outline } from "./Outline";
 import { StatusPill } from "./ProjectCard";
+import { buildTree, KIND_WORDS, KINDS, nodeFor, PART_STATUSES, pathTo, type Node } from "./tree";
 import { parseTags, tagsText, type WriteupEdit } from "./writes";
 
-/** The write-up's status vocabulary, in the order the choice offers it (the
- * service's `edit::STATUSES`; the front page orders by the same six words). */
-export const STATUSES = ["idea", "researching", "designing", "printing", "done", "shelved"] as const;
+/** The write-up's status vocabulary, in the order the choice offers it: the
+ * list a part's status uses too (the service's `groups::STATUSES`). */
+export const STATUSES = PART_STATUSES;
 
 export interface ProjectPageProps {
   project: Project;
@@ -27,114 +38,318 @@ export interface ProjectPageProps {
   onHome: () => void;
   modelHref: (m: Model) => string;
   onModel: (m: Model) => void;
+  /** The open group's id; absent or `null` is the project's top level. */
+  group?: string | null;
+  groupHref?: (id: string | null) => string;
+  onGroup?: (id: string | null) => void;
+  /** Saves a change to a group; absent, nothing is editable. */
+  onEdit?: (id: string, patch: GroupPatch) => Promise<void>;
+  /** A write's outcome worth saying, above the page. */
+  notice?: string | null;
   /** The page's URL for the write-up open in the reader, and opening it (#928). */
   readHref?: string;
   onRead?: () => void;
   /** Saves one field of the write-up (#931); absent, nothing is editable.
    * It rejects when the write is refused, and the field puts its old text
    * back. */
-  onEdit?: (edit: WriteupEdit) => Promise<void>;
+  onEditWriteup?: (edit: WriteupEdit) => Promise<void>;
 }
 
 const nothing = () => {};
+const plain = (e: React.MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
 
-export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, readHref, onRead, onEdit }: ProjectPageProps) {
-  const drawn = p.models.filter((m) => m.preview).length;
+export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, onEditWriteup, notice = null, readHref, onRead }: ProjectPageProps) {
+  const tree = useMemo(() => buildTree(p), [p]);
+  const node = nodeFor(tree, group);
+  const crumbs = pathTo(node);
+  const [open, setOpen] = useState<Set<string>>(() => new Set(crumbs.map((n) => n.id ?? "")));
+  // Opening a group unfolds the outline down to it.
+  useEffect(() => {
+    setOpen((was) => (crumbs.every((n) => was.has(n.id ?? "")) ? was : new Set([...was, ...crumbs.map((n) => n.id ?? "")])));
+  }, [node]);
+  const toggle = (id: string) =>
+    setOpen((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const hrefOf = (n: Node) => groupHref(n.id);
+  const openNode = (n: Node) => onGroup(n.id);
+
   return (
     <div className="project-page" data-project-page={p.id}>
       <nav className="crumbs" aria-label="Breadcrumb">
         <a
           href={homeHref}
           onClick={(e) => {
-            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+            if (!plain(e)) return;
             e.preventDefault();
             onHome();
           }}
         >
           Projects
         </a>
-        <ChevronRight size={14} aria-hidden />
-        <b aria-current="page">{p.title}</b>
+        {crumbs.map((n, i) => (
+          <span key={n.id ?? ""} className="crumb">
+            <ChevronRight size={14} aria-hidden />
+            {i === crumbs.length - 1 ? (
+              <b aria-current="page">{n.name}</b>
+            ) : (
+              <a
+                href={hrefOf(n)}
+                onClick={(e) => {
+                  if (!plain(e)) return;
+                  e.preventDefault();
+                  openNode(n);
+                }}
+              >
+                {n.name}
+              </a>
+            )}
+          </span>
+        ))}
       </nav>
+      {notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
+      )}
+      {p.tree.error && (
+        <p className="notice" role="status">
+          This project’s library.yaml cannot be read — {p.tree.error}. Its models are shown at the top level, and nothing is written to it until it is fixed by hand.
+        </p>
+      )}
 
-      <section className="project-head">
-        {onEdit && <Editable as="h2" label="Title" className="project-title" value={p.title} placeholder="Name this project" onSave={(value) => onEdit({ field: "title", value })} />}
-        <div className="tags">
-          {onEdit ? (
-            <select
-              className={`pill sel st-${p.status && (STATUSES as readonly string[]).includes(p.status) ? p.status : "none"}`}
-              aria-label="Status"
-              title="The project's status"
-              value={p.status ?? ""}
-              onChange={(e) => onEdit({ field: "status", value: e.target.value }).catch(nothing)}
-            >
-              {p.status === null && <option value="">no status</option>}
-              {p.status !== null && !(STATUSES as readonly string[]).includes(p.status) && <option value={p.status}>{p.status}</option>}
-              {STATUSES.map((s) => (
+      <div className="split">
+        <Outline root={tree.root} current={node} open={open} onToggle={toggle} href={hrefOf} onOpen={openNode} />
+        <div className="level" data-level={node.id ?? ""}>
+          {node.group ? <GroupHead node={node} onEdit={onEdit} /> : <WriteupHead project={p} readHref={readHref} onRead={onRead} onEdit={onEditWriteup} />}
+          <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function WriteupHead({ project: p, readHref, onRead, onEdit }: { project: Project; readHref?: string; onRead?: () => void; onEdit?: (edit: WriteupEdit) => Promise<void> }) {
+  return (
+    <section className="project-head">
+      {onEdit && <Editable as="h2" label="Title" className="project-title" value={p.title} placeholder="Name this project" onSave={(value) => onEdit({ field: "title", value })} />}
+      <div className="tags">
+        {onEdit ? (
+          <select
+            className={`pill sel st-${p.status && (STATUSES as readonly string[]).includes(p.status) ? p.status : "none"}`}
+            aria-label="Status"
+            title="The project's status"
+            value={p.status ?? ""}
+            onChange={(e) => onEdit({ field: "status", value: e.target.value }).catch(nothing)}
+          >
+            {p.status === null && <option value="">no status</option>}
+            {p.status !== null && !(STATUSES as readonly string[]).includes(p.status) && <option value={p.status}>{p.status}</option>}
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <StatusPill status={p.status} />
+        )}
+        {onEdit ? (
+          <TagsField tags={p.tags} onSave={(tags) => onEdit({ field: "tags", value: tags })} />
+        ) : (
+          p.tags.map((t) => (
+            <span key={t} className="tag">
+              {t}
+            </span>
+          ))
+        )}
+      </div>
+      {onEdit ? (
+        <Editable label="Description" className="lead" value={p.description} placeholder="Add a description" onSave={(value) => onEdit({ field: "description", value })} />
+      ) : (
+        p.description && <p className="lead">{p.description}</p>
+      )}
+      {readHref && onRead && (
+        <a
+          className="btn"
+          href={readHref}
+          data-read={p.path}
+          onClick={(e) => {
+            if (!plain(e)) return;
+            e.preventDefault();
+            onRead();
+          }}
+        >
+          <BookOpen size={16} aria-hidden />
+          Read the whole project
+        </a>
+      )}
+      {onEdit ? (
+        <div className="card accent next-step">
+          <span className="hb-meta">Next step</span>
+          <Editable label="Next step" multiline value={p.next_step} placeholder="What to do next — markdown" onSave={(value) => onEdit({ field: "next_step", value })} />
+        </div>
+      ) : (
+        p.next_step && (
+          <div className="card accent next-step">
+            <span className="hb-meta">Next step</span>
+            <p>{p.next_step}</p>
+          </div>
+        )
+      )}
+    </section>
+  );
+}
+
+/** A group's own header: everything on it is edited where it is shown. */
+function GroupHead({ node, onEdit }: { node: Node; onEdit?: ProjectPageProps["onEdit"] }) {
+  const g = node.group!;
+  const edit = onEdit ? (patch: GroupPatch) => onEdit(g.id, patch) : null;
+  return (
+    <section className="group-head">
+      <div className="head-row">
+        <KindIcon kind={node.kind} size={20} />
+        {edit ? <Editable as="h2" label="Name" value={g.name} placeholder="Name this group" onSave={(name) => edit({ name })} /> : <h2>{g.name}</h2>}
+        {edit ? (
+          <select className="tag sel" aria-label="Kind" title="What kind of group this is" value={node.kind} onChange={(e) => edit({ kind: e.target.value as GroupPatch["kind"] }).catch(nothing)}>
+            {KINDS.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="tag">{node.kind}</span>
+        )}
+        {node.kind === "part" &&
+          (edit ? (
+            <select className={`pill sel st-${g.status ?? "none"}`} aria-label="Status" title="The part's status" value={g.status ?? ""} onChange={(e) => edit({ status: e.target.value }).catch(nothing)}>
+              <option value="">no status</option>
+              {PART_STATUSES.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
               ))}
             </select>
           ) : (
-            <StatusPill status={p.status} />
-          )}
-          {onEdit ? (
-            <TagsField tags={p.tags} onSave={(tags) => onEdit({ field: "tags", value: tags })} />
-          ) : (
-            p.tags.map((t) => (
-              <span key={t} className="tag">
-                {t}
-              </span>
-            ))
-          )}
-        </div>
-        {onEdit ? (
-          <Editable label="Description" className="lead" value={p.description} placeholder="Add a description" onSave={(value) => onEdit({ field: "description", value })} />
-        ) : (
-          p.description && <p className="lead">{p.description}</p>
+            g.status && <StatusPill status={g.status} />
+          ))}
+        {node.kind === "iteration" && g.state && <StatePill state={g.state} />}
+        {node.kind === "iteration" && g.state !== "current" && edit && (
+          <button type="button" className="btn sm" onClick={() => edit({ state: "current" }).catch(nothing)} title="Make this the current iteration; the others become superseded">
+            Make current
+          </button>
         )}
-        {readHref && onRead && (
-          <a
-            className="btn"
-            href={readHref}
-            data-read={p.path}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-              e.preventDefault();
-              onRead();
-            }}
-          >
-            <BookOpen size={16} aria-hidden />
-            Read the whole project
-          </a>
-        )}
-        {onEdit ? (
-          <div className="card accent next-step">
-            <span className="hb-meta">Next step</span>
-            <Editable label="Next step" multiline value={p.next_step} placeholder="What to do next — markdown" onSave={(value) => onEdit({ field: "next_step", value })} />
-          </div>
-        ) : (
-          p.next_step && (
-            <div className="card accent next-step">
-              <span className="hb-meta">Next step</span>
-              <p>{p.next_step}</p>
-            </div>
-          )
-        )}
-      </section>
+      </div>
+      {edit ? (
+        <Editable label="Description" multiline className="muted note" value={g.note ?? ""} placeholder="Add a description" onSave={(note) => edit({ note })} />
+      ) : (
+        g.note && <p className="muted note">{g.note}</p>
+      )}
+    </section>
+  );
+}
 
-      <section className="sect">
-        <span className="hb-meta">
-          {count(p.models.length, "model")}
-          {p.models.length > 0 && drawn < p.models.length ? ` · ${p.models.length - drawn} without a preview` : ""}
-        </span>
-        {p.models.length === 0 ? (
-          <p className="empty">No model files for this project in the synced model folder.</p>
+interface LevelProps {
+  node: Node;
+  hrefOf: (n: Node) => string;
+  onOpen: (n: Node) => void;
+  modelHref: (m: Model) => string;
+  onModel: (m: Model) => void;
+}
+
+/** The open level's contents: child groups by kind, then its own files. */
+function Level({ node, hrefOf, onOpen, modelHref, onModel }: LevelProps) {
+  const drawn = node.files.filter((m) => m.preview).length;
+  const extra = node.wanted.length + node.missing.length;
+  const fileWords = [
+    count(node.files.length, "model"),
+    ...(node.files.length > 0 && drawn < node.files.length ? [`${node.files.length - drawn} without a preview`] : []),
+    ...(node.wanted.length ? [`${node.wanted.length} wanted`] : []),
+    ...(node.missing.length ? [`${node.missing.length} missing`] : []),
+  ];
+  return (
+    <>
+      {KINDS.filter((k) => node.children.some((c) => c.kind === k)).map((k) => {
+        const cs = node.children.filter((c) => c.kind === k);
+        const w = KIND_WORDS[k];
+        return (
+          <section key={k} className="sect" data-kind={k}>
+            <span className="hb-meta">
+              {cs.length} {cs.length === 1 ? w.one : w.many}
+              {w.meaning && ` — ${w.meaning}`}
+            </span>
+            <div className="group-grid">
+              {cs.map((c) => (
+                <GroupCard key={c.id} node={c} href={hrefOf(c)} onOpen={onOpen} />
+              ))}
+            </div>
+          </section>
+        );
+      })}
+      {(node.files.length > 0 || extra > 0 || node.children.length === 0) && (
+        <section className="sect" data-files>
+          <span className="hb-meta">{fileWords.join(" · ")}</span>
+          {node.files.length + extra === 0 ? (
+            <p className="empty">{node.id === null ? "No model files for this project in the synced model folder." : "Nothing in here yet. New adds a group or a model here."}</p>
+          ) : (
+            <>
+              {node.files.length > 0 && <ModelGrid models={node.files} hrefFor={modelHref} onOpen={onModel} />}
+              {extra > 0 && (
+                <div className="models">
+                  {node.wanted.map((w) => (
+                    <WantedCard key={w.id} wanted={w} />
+                  ))}
+                  {node.missing.map((m) => (
+                    <MissingCard key={m.path} missing={m} />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
+function WantedCard({ wanted: w }: { wanted: Wanted }) {
+  return (
+    <div className="card model-card wanted" data-wanted={w.id}>
+      <div className="thumb">
+        <div className="none">
+          <FilePlus2 size={24} aria-hidden />
+          <span className="hb-meta">no file yet</span>
+        </div>
+      </div>
+      <div className="info">
+        <div className="name">{w.name}</div>
+        {w.source ? (
+          <a className="hb-meta path" href={w.source} target="_blank" rel="noreferrer noopener">
+            {w.source.replace(/^https?:\/\//, "")}
+          </a>
         ) : (
-          <ModelGrid models={p.models} hrefFor={modelHref} onOpen={onModel} />
+          <span className="hb-meta">Own design</span>
         )}
-      </section>
+      </div>
+    </div>
+  );
+}
+
+function MissingCard({ missing: m }: { missing: Missing }) {
+  return (
+    <div className="card model-card missing" data-missing={m.path} title={m.path}>
+      <div className="thumb">
+        <div className="none">
+          <FileX2 size={24} aria-hidden />
+          <span className="hb-meta">file is gone</span>
+        </div>
+      </div>
+      <div className="info">
+        <div className="name">{m.name}</div>
+        <span className="hb-meta">missing — kept in library.yaml</span>
+      </div>
     </div>
   );
 }
