@@ -5,7 +5,12 @@
 //
 // The root is the project's top level: an unplaced model, wanted model or
 // group sits there. Order is the file's order (display order), groups and
-// files alike.
+// files alike, except that starred groups and files come first among their
+// siblings, iterations excepted (#932). Archived groups, models and missing
+// entries are left out of their parent unless `showArchived`; a node is
+// still reachable by id (`byId`) either way. Counts are of live things
+// only: an archived group still counts what it holds, its parent does not
+// count it.
 import type { Group, Missing, Model, Project, Wanted } from "./library";
 
 export const KINDS = ["design", "part", "variation", "iteration", "group"] as const;
@@ -39,7 +44,12 @@ export interface Node {
   files: Model[];
   wanted: Wanted[];
   missing: Missing[];
-  /** Models with a file, at any depth below and in it. */
+  /** Its own flags (#932). */
+  starred: boolean;
+  archived: boolean;
+  /** Archived, or inside something archived. */
+  gone: boolean;
+  /** Live models with a file, at any depth below and in it. */
   models: number;
   /** That, plus wanted models: the outline's count. */
   total: number;
@@ -50,11 +60,12 @@ export interface Tree {
   byId: Map<string, Node>;
 }
 
-export function buildTree(p: Project): Tree {
-  const root: Node = { id: null, group: null, name: p.title, kind: "root", parent: null, children: [], files: [], wanted: [], missing: [], models: 0, total: 0 };
+export function buildTree(p: Project, showArchived = false): Tree {
+  const flags = (x: { starred?: boolean; archived?: boolean }) => ({ starred: !!x.starred, archived: !!x.archived, gone: !!x.archived });
+  const root: Node = { id: null, group: null, name: p.title, kind: "root", parent: null, children: [], files: [], wanted: [], missing: [], ...flags(p.tree), models: 0, total: 0 };
   const byId = new Map<string, Node>();
   for (const g of p.tree.groups) {
-    byId.set(g.id, { id: g.id, group: g, name: g.name, kind: isKind(g.kind) ? g.kind : "group", parent: null, children: [], files: [], wanted: [], missing: [], models: 0, total: 0 });
+    byId.set(g.id, { id: g.id, group: g, name: g.name, kind: isKind(g.kind) ? g.kind : "group", parent: null, children: [], files: [], wanted: [], missing: [], ...flags(g), models: 0, total: 0 });
   }
   const at = (id: string | null | undefined) => (id && byId.get(id)) || root;
   for (const g of p.tree.groups) {
@@ -65,14 +76,22 @@ export function buildTree(p: Project): Tree {
   for (const m of p.models) at(m.group).files.push(m);
   for (const w of p.tree.wanted) at(w.group).wanted.push(w);
   for (const m of p.tree.missing) at(m.group).missing.push(m);
+  const shown = <T extends { archived?: boolean }>(xs: T[]) => (showArchived ? xs : xs.filter((x) => !x.archived));
+  const starFirst = <T,>(xs: T[], starred: (x: T) => boolean) => [...xs.filter(starred), ...xs.filter((x) => !starred(x))];
   const tally = (n: Node) => {
-    n.models = n.files.length;
-    n.total = n.files.length + n.wanted.length;
+    const live = n.files.filter((m) => !m.archived).length;
+    n.models = live;
+    n.total = live + n.wanted.length;
     for (const c of n.children) {
+      c.gone = c.archived || n.gone;
       tally(c);
+      if (c.archived) continue;
       n.models += c.models;
       n.total += c.total;
     }
+    n.children = starFirst(shown(n.children), (c) => c.starred && c.kind !== "iteration");
+    n.files = starFirst(shown(n.files), (m) => !!m.starred);
+    n.missing = shown(n.missing);
   };
   tally(root);
   return { root, byId };

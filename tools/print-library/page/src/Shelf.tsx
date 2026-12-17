@@ -1,8 +1,17 @@
 // The front page's body (#926): the order chips over a grid of project cards,
 // then (#927) the loose model folders: model files in the synced folder that
 // belong to no project, each folder's models as cards that open the viewer.
+// Since #932 starred projects come first, a Starred row under the order
+// chips links to every starred group and model, and archived projects are
+// left out unless the Archived chip shows them, dimmed.
 // Pure: it draws what it is given, so the tests render it without a server.
+import { Box } from "lucide-react";
+import type { ReactNode } from "react";
+import { ArchivedChip } from "./Acts";
+import { archivedProjects, type StarredThing } from "./flags";
+import { KindIcon } from "./kinds";
 import type { LooseFolder, Model, Project } from "./library";
+import { isKind, type Kind } from "./tree";
 import { ModelGrid } from "./ModelCard";
 import { ORDERS, sortProjects, type Order } from "./order";
 import { ProjectCard } from "./ProjectCard";
@@ -18,11 +27,21 @@ export interface ShelfProps {
   onProject?: (p: Project) => void;
   modelHref?: (m: Model) => string;
   onModel?: (m: Model) => void;
+  /** The Starred row (#932): starred groups and models, and opening one. */
+  starred?: readonly StarredThing[];
+  starredHref?: (s: StarredThing) => string;
+  onStarred?: (s: StarredThing) => void;
+  /** Whether archived projects are shown, and switching it (#932). */
+  showArchived?: boolean;
+  onShowArchived?: () => void;
+  /** A project card's star and archive buttons (#932). */
+  actsFor?: (p: Project) => ReactNode;
 }
 
 const nothing = () => {};
 
-export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing }: ShelfProps) {
+export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, actsFor }: ShelfProps) {
+  const shown = showArchived ? projects : projects.filter((p) => !p.tree.archived);
   return (
     <>
       <div className="order-bar" role="group" aria-label="Order">
@@ -32,13 +51,40 @@ export function Shelf({ projects, order, onOrder, now, loose = [], projectHref =
             {o.label}
           </button>
         ))}
+        <span className="spacer" />
+        <ArchivedChip count={archivedProjects(projects)} on={showArchived} onToggle={onShowArchived} />
       </div>
+      {starred.length > 0 && (
+        <div className="order-bar starred-row" aria-label="Starred">
+          <span className="hb-meta">Starred</span>
+          {starred.map((s) => (
+            <a
+              key={`${s.project.id}:${s.target}`}
+              className="chip"
+              href={starredHref(s)}
+              data-starred-thing={s.target}
+              title={`${s.project.title}`}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                onStarred(s);
+              }}
+            >
+              {s.kind === "group" ? <KindIcon kind={isKind(s.groupKind ?? "") ? (s.groupKind as Kind) : "group"} size={14} /> : <Box size={14} aria-hidden />}
+              {s.name}
+              <span className="hb-meta">{s.project.title}</span>
+            </a>
+          ))}
+        </div>
+      )}
       {projects.length === 0 ? (
         <p className="empty">The notebook has no projects: no folder under projects/ holds a README.md.</p>
+      ) : shown.length === 0 ? (
+        <p className="empty">Every project is archived. The Archived chip shows them.</p>
       ) : (
         <div className="grid">
-          {sortProjects(projects, order).map((p) => (
-            <ProjectCard key={p.id} project={p} now={now} href={projectHref(p)} onOpen={onProject} />
+          {sortProjects(shown, order).map((p) => (
+            <ProjectCard key={p.id} project={p} now={now} href={projectHref(p)} onOpen={onProject} acts={actsFor?.(p)} />
           ))}
         </div>
       )}

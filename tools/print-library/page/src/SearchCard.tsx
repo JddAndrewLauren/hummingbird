@@ -6,6 +6,7 @@
 // Focus goes to the field on open and back where it was on close.
 import { Box, FolderKanban, ScrollText, Search as SearchIcon, X } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { StarMark } from "./Acts";
 import { KindIcon } from "./kinds";
 import type { Library } from "./library";
 import { searchLibrary, type Hit, type HitKind } from "./search";
@@ -40,6 +41,7 @@ export function SearchResults({ query, hits, onPick }: SearchResultsProps) {
               <button type="button" className="hit" data-hit={h.kind} onClick={() => onPick(h)}>
                 {Icon ? <Icon size={16} aria-hidden /> : <KindIcon kind={isKind(h.groupKind ?? "") ? (h.groupKind as Kind) : "group"} />}
                 <span className="t">{h.title}</span>
+                <StarMark on={h.starred} />
                 <span className="s">{h.where}</span>
                 <span className="pill st-none">{h.groupKind ?? h.kind}</span>
               </button>
