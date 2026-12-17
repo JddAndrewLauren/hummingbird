@@ -27,7 +27,9 @@
 // notice refetches the scan and replaces `library` and nothing else, so the
 // route, scroll, open sheets, the Archived switch and anything being typed
 // stay where they are, stars and archive flags changed on disk are drawn
-// afresh, and an open reader reads its document again.
+// afresh, and an open reader reads its document again. The queue is
+// refetched on the same notice, so a hand edit of `queue.yaml` shows up
+// too, and each queue write names the revision drawn when it was clicked.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Acts } from "./Acts";
 import { createGroup, createWanted, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Written } from "./api";
@@ -43,7 +45,7 @@ import { isEditable, isSearchHotkey, type Hit } from "./search";
 import { isOrder, type Order } from "./order";
 import { ProjectPage } from "./ProjectPage";
 import { QueuePanel } from "./QueuePanel";
-import { addToQueue, changeRow, clearPrinted, EMPTY, fetchQueue, leftToPrint, QueueContext, removeRow, type Queue, type QueueApi } from "./queue";
+import { addToQueue, changeRow, clearPrinted, fetchQueue, fetchQueueText, leftToPrint, QueueContext, removeRow, type Queue, type QueueApi } from "./queue";
 import { parseRoute, routeHref, type Route } from "./route";
 import { Shelf } from "./Shelf";
 import { applyTheme, initialTheme, type Theme } from "./theme";
@@ -101,11 +103,17 @@ export function App() {
       },
       (e) => setError(e.message),
     );
+    const refreshQueue = createRefresher(
+      fetchQueueText,
+      (text) => setQueue(JSON.parse(text) as Queue),
+      (e) => setQueueNotice(`Could not read the queue — ${e.message}.`),
+    );
     void refresh();
-    fetchQueue().then(setQueue, (e: Error) => setQueueNotice(`Could not read the queue — ${e.message}.`));
+    void refreshQueue();
     return watchChanges(() => {
       setChanges((n) => n + 1);
       void refresh();
+      void refreshQueue();
     });
   }, []);
   useEffect(() => applyTheme(theme, false), [theme]);
@@ -249,9 +257,9 @@ export function App() {
   };
 
   /** Runs a queue write; swaps the answer in, or reloads after a refusal. */
-  const queueWrite = async (run: (q: Queue) => Promise<Queue>): Promise<void> => {
+  const queueWrite = async (run: () => Promise<Queue>): Promise<void> => {
     try {
-      setQueue(await run(queue ?? EMPTY));
+      setQueue(await run());
       setQueueNotice(null);
     } catch (e) {
       const stale = e instanceof WriteRefused && e.stale;
@@ -261,7 +269,7 @@ export function App() {
     }
   };
   const quiet = (p: Promise<void>): Promise<void> => p.catch(() => {});
-  const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, add: (models) => queueWrite((q) => addToQueue(q, models)) } : null;
+  const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, revision: queue.revision, add: (models, base) => queueWrite(() => addToQueue(base, models)) } : null;
   const trees = useMemo(() => {
     const cache = new WeakMap<Project, Tree>();
     return (p: Project) => {
@@ -392,9 +400,9 @@ export function App() {
           trees={trees}
           folded={folded}
           onFold={fold}
-          onChange={queue.error ? undefined : (i, change) => quiet(queueWrite((q) => changeRow(q, i, change)))}
-          onRemove={queue.error ? undefined : (i) => quiet(queueWrite((q) => removeRow(q, i)))}
-          onClear={queue.error ? undefined : () => void quiet(queueWrite(clearPrinted))}
+          onChange={queue.error ? undefined : (i, change, base) => quiet(queueWrite(() => changeRow(base, i, change)))}
+          onRemove={queue.error ? undefined : (i, base) => quiet(queueWrite(() => removeRow(base, i)))}
+          onClear={queue.error ? undefined : (base) => void quiet(queueWrite(() => clearPrinted(base)))}
           projectHref={(p, group) => href({ project: p.id, group, model: null })}
           onProject={(p, group) => go({ project: p.id, group, model: null })}
           onModel={openModel}

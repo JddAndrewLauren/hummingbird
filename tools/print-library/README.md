@@ -217,7 +217,9 @@ for the printable models below it that are not queued, superseded
 iterations and anything archived skipped. A row belongs to the project
 whose scan lists its model, else the one its path names. Project and group cards say how many of theirs are in
 the queue. The header's printer button opens and closes the panel (kept in
-the browser); closed, it shows how many prints are left.
+the browser); closed, it shows how many prints are left. An outside edit
+of `queue.yaml` redraws the panel like any other (#935); each write names
+the queue as it was drawn when clicked, so an edit in between is refused.
 
 Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen

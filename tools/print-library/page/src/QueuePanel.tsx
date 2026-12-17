@@ -26,10 +26,11 @@ export interface QueuePanelProps {
   folded: ReadonlySet<string>;
   onFold: (key: string) => void;
   /** Absent, nothing is editable (the file cannot be read). */
-  /** Each resolves once its write has landed or been refused. */
-  onChange?: (index: number, change: { qty?: number; state?: State }) => Promise<void>;
-  onRemove?: (index: number) => Promise<void>;
-  onClear?: () => void;
+  /** Each resolves once its write has landed or been refused, and is
+   * handed the revision of the queue drawn when it was clicked. */
+  onChange?: (index: number, change: { qty?: number; state?: State }, base: string) => Promise<void>;
+  onRemove?: (index: number, base: string) => Promise<void>;
+  onClear?: (base: string) => void;
   projectHref: (p: Project, group: string | null) => string;
   onProject: (p: Project, group: string | null) => void;
   onModel: (m: Model) => void;
@@ -96,7 +97,7 @@ export function QueuePanel({ library, queue, trees, folded, onFold, onChange, on
                     </a>
                   )}
                   {s.rows.map((r) => (
-                    <QueueRow key={r.index} r={r} onChange={onChange} onRemove={onRemove} onModel={onModel} />
+                    <QueueRow key={r.index} r={r} base={queue.revision} onChange={onChange} onRemove={onRemove} onModel={onModel} />
                   ))}
                 </div>
               ))}
@@ -104,7 +105,7 @@ export function QueuePanel({ library, queue, trees, folded, onFold, onChange, on
         );
       })}
       <footer>
-        <button type="button" className="btn sm" disabled={!onClear || !queue.rows.some((r) => r.state === "printed")} onClick={onClear}>
+        <button type="button" className="btn sm" disabled={!onClear || !queue.rows.some((r) => r.state === "printed")} onClick={() => onClear?.(queue.revision)}>
           Clear printed
         </button>
       </footer>
@@ -112,15 +113,15 @@ export function QueuePanel({ library, queue, trees, folded, onFold, onChange, on
   );
 }
 
-function QueueRow({ r, onChange, onRemove, onModel }: { r: PanelRow; onChange?: QueuePanelProps["onChange"]; onRemove?: QueuePanelProps["onRemove"]; onModel: (m: Model) => void }) {
+function QueueRow({ r, base, onChange, onRemove, onModel }: { r: PanelRow; base: string; onChange?: QueuePanelProps["onChange"]; onRemove?: QueuePanelProps["onRemove"]; onModel: (m: Model) => void }) {
   const { row, model, index } = r;
   const [busy, setBusy] = useState(false);
   const run = (write: () => Promise<void>) => {
     setBusy(true);
     write().finally(() => setBusy(false));
   };
-  const change = onChange && !busy ? (c: { qty?: number; state?: State }) => run(() => onChange(index, c)) : null;
-  const remove = onRemove && !busy ? () => run(() => onRemove(index)) : null;
+  const change = onChange && !busy ? (c: { qty?: number; state?: State }) => run(() => onChange(index, c, base)) : null;
+  const remove = onRemove && !busy ? () => run(() => onRemove(index, base)) : null;
   const sub = row.missing ? "file is gone — kept in queue.yaml" : r.rest.join(" › ") || (model ? model.formats.map((f) => f.ext.toUpperCase()).join(" · ") : "");
   return (
     <div className={`q-row ${row.state}${row.missing ? " missing" : ""}`} data-queue-row={row.model} data-state={row.state}>

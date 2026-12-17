@@ -78,7 +78,7 @@ const rows: Row[] = [
 ];
 const queue: Queue = { revision: "q1", error: null, rows };
 const trees = (p: Project) => buildTree(p);
-const api = (rs: Row[] = rows): QueueApi => ({ rows: rs, add: async () => {} });
+const api = (rs: Row[] = rows): QueueApi => ({ rows: rs, revision: "q1", add: async () => {} });
 
 describe("the queue's reading", () => {
   it("cycles queued, printing, printed, and an unknown state starts over", () => {

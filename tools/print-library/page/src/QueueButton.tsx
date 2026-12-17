@@ -22,7 +22,7 @@ export function QueueButton({ model, sm = false }: { model: Model; sm?: boolean 
   const row = rowFor(queue.rows, model.path);
   const add = () => {
     setBusy(true);
-    queue.add([model.path]).finally(() => setBusy(false)).catch(() => {});
+    queue.add([model.path], queue.revision).finally(() => setBusy(false)).catch(() => {});
   };
   return (
     <button
@@ -46,7 +46,7 @@ export function QueueAll({ tree, node }: { tree: Tree; node: Node }) {
   if (!queue || models.length === 0) return null;
   const add = () => {
     setBusy(true);
-    queue.add(models.map((m) => m.path)).finally(() => setBusy(false)).catch(() => {});
+    queue.add(models.map((m) => m.path), queue.revision).finally(() => setBusy(false)).catch(() => {});
   };
   return (
     <button type="button" className="btn sm" data-queue-all={models.length} disabled={busy} onClick={add} title="The printable models below here that are not queued, skipping superseded iterations">

@@ -45,18 +45,29 @@ export async function fetchQueue(): Promise<Queue> {
   return (await res.json()) as Queue;
 }
 
+/** The queue's answer as text, for the live refetch (`live.ts`). */
+export async function fetchQueueText(): Promise<string> {
+  const res = await fetch("/api/queue", { headers: { accept: "application/json" } });
+  if (!res.ok) throw new Error(`the queue answered ${res.status}`);
+  return res.text();
+}
+
 async function send(method: "POST" | "PATCH" | "DELETE", url: string, body: object): Promise<Queue> {
   const res = await fetch(url, { method, headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) throw new WriteRefused((await res.text()) || `the service answered ${res.status}`, res.status);
   return ((await res.json()) as { queue: Queue }).queue;
 }
 
+// Each write names the revision of the queue that was on screen when its
+// click happened (`base`), never the one a later refetch brought: a hand
+// edit landing between the click and the write is refused, not overwritten.
+
 /** Adds each model once: one more on its unprinted row, else a new row. */
-export const addToQueue = (q: Queue, models: string[]) => send("POST", "/api/queue", { revision: q.revision, models });
-export const changeRow = (q: Queue, index: number, change: { qty?: number; state?: State }) =>
-  send("PATCH", `/api/queue/${index}`, { revision: q.revision, ...change });
-export const removeRow = (q: Queue, index: number) => send("DELETE", `/api/queue/${index}`, { revision: q.revision });
-export const clearPrinted = (q: Queue) => send("POST", "/api/queue/clear-printed", { revision: q.revision });
+export const addToQueue = (base: string, models: string[]) => send("POST", "/api/queue", { revision: base, models });
+export const changeRow = (base: string, index: number, change: { qty?: number; state?: State }) =>
+  send("PATCH", `/api/queue/${index}`, { revision: base, ...change });
+export const removeRow = (base: string, index: number) => send("DELETE", `/api/queue/${index}`, { revision: base });
+export const clearPrinted = (base: string) => send("POST", "/api/queue/clear-printed", { revision: base });
 
 /** The state a click moves a row to: queued, printing, printed, queued. */
 export function nextState(state: string): State {
@@ -179,8 +190,10 @@ export function panelGroups(library: Library, trees: (p: Project) => Tree, rows:
 /** What the page's parts read of the queue. Absent, no queue is drawn. */
 export interface QueueApi {
   rows: readonly Row[];
-  /** Adds models; resolves when saved. */
-  add: (models: string[]) => Promise<void>;
+  /** The revision of the queue drawn now: a click passes it to `add`. */
+  revision: string;
+  /** Adds models against `base`; resolves when saved. */
+  add: (models: string[], base: string) => Promise<void>;
 }
 
 export const QueueContext = createContext<QueueApi | null>(null);
