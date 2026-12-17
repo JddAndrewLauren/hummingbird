@@ -23,6 +23,11 @@
 // browser. The queue is read from its own route and handed to the cards and
 // the viewer through `QueueContext`; its writes answer the queue afresh, and
 // one refused because `queue.yaml` changed on disk reloads it and says so.
+// Outside edits redraw the page in place (#935, `live.ts`): each change
+// notice refetches the scan and replaces `library` and nothing else, so the
+// route, scroll, open sheets, the Archived switch and anything being typed
+// stay where they are, stars and archive flags changed on disk are drawn
+// afresh, and an open reader reads its document again.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Acts } from "./Acts";
 import { createGroup, createWanted, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Written } from "./api";
@@ -31,6 +36,7 @@ import { count } from "./format";
 import { Header } from "./Header";
 import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
+import { createRefresher, fetchScanText, watchChanges } from "./live";
 import { Reader } from "./Reader";
 import { SearchCard } from "./SearchCard";
 import { isEditable, isSearchHotkey, type Hit } from "./search";
@@ -79,6 +85,7 @@ export function App() {
   const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [changes, setChanges] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [queueOpen, setQueueOpen] = useState(initialQueueOpen);
@@ -86,8 +93,20 @@ export function App() {
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    fetchLibrary().then(setLibrary, (e: Error) => setError(e.message));
+    const refresh = createRefresher(
+      fetchScanText,
+      (text) => {
+        setLibrary(JSON.parse(text) as Library);
+        setError(null);
+      },
+      (e) => setError(e.message),
+    );
+    void refresh();
     fetchQueue().then(setQueue, (e: Error) => setQueueNotice(`Could not read the queue — ${e.message}.`));
+    return watchChanges(() => {
+      setChanges((n) => n + 1);
+      void refresh();
+    });
   }, []);
   useEffect(() => applyTheme(theme, false), [theme]);
   useEffect(() => {
@@ -191,8 +210,8 @@ export function App() {
       throw e;
     }
   };
-  const editGroup = async (id: string, patch: GroupPatch) => {
-    if (project) await write(() => updateGroup(project, id, patch));
+  const editGroup = async (id: string, patch: GroupPatch, revision?: string) => {
+    if (project) await write(() => updateGroup(project, id, patch, revision));
   };
   const add = async (r: NewRequest) => {
     if (!project) return;
@@ -402,7 +421,7 @@ export function App() {
           }
         />
       )}
-      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} />}
+      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} changes={changes} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>
     </QueueContext.Provider>

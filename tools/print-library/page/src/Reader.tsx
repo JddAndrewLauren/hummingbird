@@ -72,11 +72,13 @@ export interface ReaderProps {
   hrefFor: (path: string) => string;
   onOpen: (path: string) => void;
   onClose: () => void;
+  /** Counts the change notices (#935): a new count reads the document again, keeping the old text until it arrives. */
+  changes?: number;
 }
 
 type Loaded = { path: string; text: string } | { path: string; error: string };
 
-export function Reader({ path, title, hrefFor, onOpen, onClose }: ReaderProps) {
+export function Reader({ path, title, hrefFor, onOpen, onClose, changes = 0 }: ReaderProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
 
   useEffect(() => {
@@ -88,7 +90,7 @@ export function Reader({ path, title, hrefFor, onOpen, onClose }: ReaderProps) {
     return () => {
       live = false;
     };
-  }, [path]);
+  }, [path, changes]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
