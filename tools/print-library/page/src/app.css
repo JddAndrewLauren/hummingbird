@@ -280,6 +280,34 @@ select.pill.sel.st-none, select.pill.sel.st-shelved { background: transparent; }
   .outline { position: static; max-height: 40vh; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); padding: 6px; background: var(--surface-card); }
 }
 
+/* --- star and archive (#932) --------------------------------------------
+   Two small buttons on every project, group and model: hung on a card's
+   corner while it is hovered or focused, inline in a header and in the
+   viewer. Archived things, when shown, read as set aside: a dashed edge, no
+   shadow, the quiet surface, muted text and greyscale thumbnails. No
+   opacity anywhere: the design system keeps transparency for the scrim. */
+.spacer { flex: 1; }
+.acts { display: inline-flex; gap: 2px; align-items: center; flex: none; }
+.iconbtn.sm { width: 28px; height: 28px; }
+.star.on, .star-mark { color: var(--text-brand); }
+.star.on svg, .star-mark svg { fill: currentColor; }
+.star-mark { display: inline-grid; flex: none; vertical-align: -1px; margin-right: 5px; }
+.o-row .star-mark, .hit .star-mark { margin-right: 0; }
+.with-acts { position: relative; min-width: 0; }
+.with-acts > .acts { position: absolute; top: 6px; right: 6px; z-index: 2; padding: 2px; display: none;
+  border-radius: var(--radius-md); background: var(--surface-card); box-shadow: var(--shadow-1); }
+.with-acts:hover > .acts, .with-acts:focus-within > .acts, .with-acts > .acts.shown { display: inline-flex; }
+.head-row .acts { margin-left: auto; }
+.card.arch { border-style: dashed; box-shadow: none; background: var(--surface-quiet); }
+.card.arch h3, .card.arch .name { color: var(--text-muted); }
+.card.arch .thumb img { filter: grayscale(1); }
+.o-row.arch .nm { font-style: italic; color: var(--text-muted); }
+.crumbs-row { display: flex; align-items: flex-start; gap: var(--space-4); flex-wrap: wrap; }
+.crumbs-row .crumbs { flex: 1; min-width: 0; }
+.starred-row { margin-top: calc(-1 * var(--space-3)); }
+a.chip { text-decoration: none; }
+a.chip .hb-meta { color: var(--text-muted); }
+
 /* --- the print queue (#933): docked on the right, the system's context panel */
 .screen.with-queue { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel-width); }
 .col { min-width: 0; display: flex; flex-direction: column; min-height: 100vh; }
@@ -292,7 +320,6 @@ select.pill.sel.st-none, select.pill.sel.st-shelved { background: transparent; }
 .queue-head h2 { font: var(--type-h2); letter-spacing: var(--tracking-heading); }
 .queue .notice { margin: 0; }
 .queue-empty { font: var(--type-body-sm); }
-.iconbtn.sm { width: 28px; height: 28px; }
 .iconbtn[disabled] { color: var(--text-muted); cursor: not-allowed; background: transparent; }
 .q-group { overflow: hidden; }
 .q-group > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 10px 12px 10px 6px; }

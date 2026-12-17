@@ -8,6 +8,7 @@
 // - **Recent**: by `changed`, newest first; a project with no history last.
 //
 // Every order ends on the title, so the same scan always draws the same grid.
+// A starred project (#932) comes first in every order.
 import type { Project } from "./library";
 
 export type Order = "nearest" | "most" | "recent";
@@ -44,5 +45,6 @@ export function sortProjects(projects: readonly Project[], order: Order): Projec
       : order === "most"
         ? byWeight
         : (a, b) => (b.changed ?? -Infinity) - (a.changed ?? -Infinity);
-  return [...projects].sort((a, b) => cmp(a, b) || byTitle(a, b));
+  const star = (p: Project) => (p.tree.starred ? 0 : 1);
+  return [...projects].sort((a, b) => star(a) - star(b) || cmp(a, b) || byTitle(a, b));
 }

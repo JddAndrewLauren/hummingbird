@@ -2,9 +2,10 @@
 // zoom, its size in millimetres, "Add to queue" (#933), its files (size
 // and age) as download links through the file route, and the project's sources beside it, those in the
 // model's own folder first. Escape, the close button or a click on the
-// scrim closes it; the page beneath never moved.
+// scrim closes it; the page beneath never moved. Since #932 `actions` (the
+// model's star and archive) sit beside its name.
 import { Box, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ago, bytes, dims } from "./format";
 import { fileUrl, formatList, type Model, type Project } from "./library";
 import { mountViewer, type Size } from "./preview";
@@ -15,9 +16,11 @@ export interface ViewerProps {
   project: Project | null;
   now: number;
   onClose: () => void;
+  /** What can be done to the model, beside its name (#932). */
+  actions?: ReactNode;
 }
 
-export function Viewer({ model, project, now, onClose }: ViewerProps) {
+export function Viewer({ model, project, now, onClose, actions }: ViewerProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +69,7 @@ export function Viewer({ model, project, now, onClose }: ViewerProps) {
         <aside className="aside">
           <div className="aside-head">
             <h2>{model.name}</h2>
+            {actions}
             <button type="button" className="iconbtn" onClick={onClose} title="Close" aria-label="Close">
               <X size={18} aria-hidden />
             </button>

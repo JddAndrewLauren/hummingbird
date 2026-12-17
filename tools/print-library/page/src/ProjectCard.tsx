@@ -3,10 +3,15 @@
 // write-up's growth sections exist, the word count and when it last changed.
 // Look and feel follow the prototype's front page, on the design system's
 // tokens. Since #927 it opens the project, and a strip of up to four
-// thumbnails tops it, the fourth saying how many more there are. Since #933
-// it says how many of its models are in the print queue.
+// thumbnails tops it, the fourth saying how many more there are. Since #932
+// a starred project shows the star beside its title, an archived one is
+// drawn dimmed, the strip skips archived models, and `acts` (star and
+// archive) hangs on its corner. Since #933 it says how many of its models
+// are in the print queue.
 import { Box, FileCode, Link, ScrollText } from "lucide-react";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
+import { StarMark, WithActs } from "./Acts";
+import { liveModels } from "./flags";
 import { ago, count, GROWTH } from "./format";
 import type { Project } from "./library";
 import { InQueue } from "./QueueButton";
@@ -22,9 +27,10 @@ type Stat = [ComponentType<{ size?: number; "aria-hidden"?: boolean }>, number, 
 
 /** Up to four models with a preview, the fourth carrying how many more. */
 export function Strip({ project: p }: { project: Project }) {
-  const drawn = p.models.filter((m) => m.preview).slice(0, 4);
+  const live = liveModels(p);
+  const drawn = live.filter((m) => m.preview).slice(0, 4);
   if (drawn.length === 0) return null;
-  const rest = p.models.length - drawn.length;
+  const rest = live.length - drawn.length;
   return (
     <div className="strip" aria-hidden>
       {drawn.map((m, i) => (
@@ -39,9 +45,11 @@ export interface ProjectCardProps {
   now: number;
   href: string;
   onOpen: (project: Project) => void;
+  /** Its star and archive buttons (#932). */
+  acts?: ReactNode;
 }
 
-export function ProjectCard({ project: p, now, href, onOpen }: ProjectCardProps) {
+export function ProjectCard({ project: p, now, href, onOpen, acts }: ProjectCardProps) {
   const have = GROWTH.filter((g) => p.sections.includes(g)).length;
   const stats: Stat[] = (
     [
@@ -52,8 +60,9 @@ export function ProjectCard({ project: p, now, href, onOpen }: ProjectCardProps)
     ] as Stat[]
   ).filter((s) => s[1] > 0);
   return (
+    <WithActs acts={acts} archived={p.tree.archived}>
     <a
-      className="card interactive project-card"
+      className={`card interactive project-card${p.tree.archived ? " arch" : ""}`}
       data-project={p.id}
       href={href}
       onClick={(e) => {
@@ -65,7 +74,11 @@ export function ProjectCard({ project: p, now, href, onOpen }: ProjectCardProps)
       <Strip project={p} />
       <div className="body">
       <div className="head">
-        <h3>{p.title}</h3>
+        <h3>
+          <StarMark on={p.tree.starred} />
+          {p.title}
+        </h3>
+        {p.tree.archived && <span className="tag">archived</span>}
         <StatusPill status={p.status} />
       </div>
       {p.description && <p className="clamp2">{p.description}</p>}
@@ -93,5 +106,6 @@ export function ProjectCard({ project: p, now, href, onOpen }: ProjectCardProps)
       <InQueue models={p.models} />
       </div>
     </a>
+    </WithActs>
   );
 }

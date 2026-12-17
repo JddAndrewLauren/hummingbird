@@ -13,14 +13,20 @@
 // in-place edits go through `api.ts`, and each answers the project afresh,
 // which replaces the old one here, so the outline, breadcrumbs and cards
 // redraw without a reload. A write refused because the file changed on
-// disk reloads the library and says so.
+// disk reloads the library and says so. Since #932 the project, a group
+// and a model are starred and archived through the same writes (`onFlag`),
+// from cards, headers and the viewer; archiving the page being looked at
+// steps out to its parent, unless archived things are being shown. Whether
+// they are is one switch for the page, the Archived chip's.
 // The print queue (#933) docks on the right, beside the column holding the
 // header and the page; the header's button opens and closes it, kept in the
 // browser. The queue is read from its own route and handed to the cards and
 // the viewer through `QueueContext`; its writes answer the queue afresh, and
 // one refused because `queue.yaml` changed on disk reloads it and says so.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { createGroup, createWanted, updateGroup, WriteRefused, type GroupPatch, type Written } from "./api";
+import { Acts } from "./Acts";
+import { createGroup, createWanted, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Written } from "./api";
+import { starredThings, type StarredThing } from "./flags";
 import { count } from "./format";
 import { Header } from "./Header";
 import { NewCard, type NewRequest } from "./NewCard";
@@ -35,7 +41,7 @@ import { addToQueue, changeRow, clearPrinted, EMPTY, fetchQueue, leftToPrint, Qu
 import { parseRoute, routeHref, type Route } from "./route";
 import { Shelf } from "./Shelf";
 import { applyTheme, initialTheme, type Theme } from "./theme";
-import { buildTree, nodeFor, type Tree } from "./tree";
+import { buildTree, nodeFor, pathTo, type Tree } from "./tree";
 import { Viewer } from "./Viewer";
 
 function orderFromUrl(): Order {
@@ -73,6 +79,7 @@ export function App() {
   const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [queueOpen, setQueueOpen] = useState(initialQueueOpen);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
@@ -194,7 +201,33 @@ export function App() {
     const dest = r.what === "group" ? r.parent : r.group;
     if (dest !== (route.group ?? null)) openGroup(dest);
   };
-  const tree = useMemo(() => (project ? buildTree(project) : null), [project]);
+  const tree = useMemo(() => (project ? buildTree(project, showArchived) : null), [project, showArchived]);
+
+  /** Stars or archives (#932); archiving what is being looked at steps out of it. */
+  const flag = async (p: Project, target: FlagTarget, flags: { starred?: boolean; archived?: boolean }) => {
+    try {
+      await write(() => setFlags(p, target, flags));
+    } catch {
+      return;
+    }
+    if (!flags.archived || showArchived) return;
+    if ("model" in target) {
+      if (route.model === target.model) closeModel();
+    } else if ("group" in target) {
+      const at = route.project === p.id ? buildTree(p, true).byId.get(route.group ?? "") : undefined;
+      const above = at ? pathTo(at) : [];
+      const i = above.findIndex((n) => n.id === target.group);
+      if (i > 0) openGroup(above[i - 1].id);
+    } else if (route.project === p.id) home();
+  };
+  const actsFor = (p: Project) => (
+    <Acts what="project" starred={!!p.tree.starred} archived={!!p.tree.archived} onStar={(starred) => flag(p, {}, { starred })} onArchive={(archived) => flag(p, {}, { archived })} />
+  );
+  const starredHref = (s: StarredThing) => href({ project: s.project.id, group: s.group, model: s.kind === "model" ? s.target : null });
+  const openStarred = (s: StarredThing) => {
+    go({ project: s.project.id, group: s.group, model: null });
+    if (s.kind === "model") go({ project: s.project.id, group: s.group, model: s.target });
+  };
 
   /** Runs a queue write; swaps the answer in, or reloads after a refusal. */
   const queueWrite = async (run: (q: Queue) => Promise<Queue>): Promise<void> => {
@@ -252,14 +285,14 @@ export function App() {
   const docTitle = (path: string) =>
     library?.notes.find((n) => n.path === path)?.title ?? library?.projects.find((p) => `${p.path}/README.md` === path)?.title ?? path;
 
-  const totalModels = library
-    ? library.projects.reduce((n, p) => n + p.models.length, 0) + library.loose.reduce((n, f) => n + f.models.length, 0)
-    : 0;
+  // Counts are of live things (#932): archived projects and models are left out.
+  const liveProjects = library ? library.projects.filter((p) => !p.tree.archived) : [];
+  const totalModels = library ? liveProjects.reduce((n, p) => n + p.counts.models, 0) + library.loose.reduce((n, f) => n + f.models.length, 0) : 0;
   const badge = !library
     ? null
     : project
-      ? count(project.models.length, "model")
-      : `${count(library.projects.length, "project")} · ${count(totalModels, "model")}`;
+      ? count(project.counts.models, "model")
+      : `${count(liveProjects.length, "project")} · ${count(totalModels, "model")}`;
 
   return (
     <QueueContext.Provider value={queueApi}>
@@ -308,6 +341,9 @@ export function App() {
             notice={notice}
             readHref={docHref(`${project.path}/README.md`)}
             onRead={() => openDoc(`${project.path}/README.md`)}
+            onFlag={project.tree.error ? undefined : (target, flags) => void flag(project, target, flags)}
+            showArchived={showArchived}
+            onShowArchived={() => setShowArchived((v) => !v)}
           />
         ) : (
           <Shelf
@@ -320,6 +356,12 @@ export function App() {
             onProject={(p) => go({ project: p.id, model: null })}
             modelHref={modelHref}
             onModel={openModel}
+            starred={starredThings(library)}
+            starredHref={starredHref}
+            onStarred={openStarred}
+            showArchived={showArchived}
+            onShowArchived={() => setShowArchived((v) => !v)}
+            actsFor={(p) => (p.tree.error ? null : actsFor(p))}
           />
         )}
       </main>
@@ -341,7 +383,25 @@ export function App() {
         />
       )}
       {adding && project && tree && !project.tree.error && <NewCard root={tree.root} at={nodeFor(tree, route.group)} onAdd={add} onClose={() => setAdding(false)} />}
-      {found && <Viewer model={found.model} project={found.project} now={Date.now()} onClose={closeModel} />}
+      {found && (
+        <Viewer
+          model={found.model}
+          project={found.project}
+          now={Date.now()}
+          onClose={closeModel}
+          actions={
+            found.project && !found.project.tree.error ? (
+              <Acts
+                what="model"
+                starred={!!found.model.starred}
+                archived={!!found.model.archived}
+                onStar={(starred) => flag(found.project!, { model: found.model.path }, { starred })}
+                onArchive={(archived) => flag(found.project!, { model: found.model.path }, { archived })}
+              />
+            ) : undefined
+          }
+        />
+      )}
       {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>
