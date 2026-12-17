@@ -32,6 +32,19 @@
 //! project's folder (a folder outside `projects/`, or a `projects/<x>` with
 //! no write-up), grouped by the folder that holds them, sorted by path.
 //!
+//! **notes** (#928): every markdown file under the main clone's
+//! [`NOTES_DIRS`] (its knowledge base and its resources), with its title (the
+//! first `# ` heading, else the file's stem) and its **group**: the `kb/`
+//! subfolder it sits in, or the top folder's own name when it sits directly
+//! in it or under `resources/`. Sorted by path. Search finds them by name;
+//! the reader opens them through the doc route (`crate::server`).
+//!
+//! **tree** (#929): the project's `library.yaml`, as `crate::groups`
+//! reads it: its groups, wanted models and missing entries, and the
+//! revision a write must name. Each model's **group** is the group its entry
+//! places it in, `null` at the top level (and always for a loose folder's
+//! models). Search indexes groups from here.
+//!
 //! **changed** is the newest of the project's last commit in the main clone
 //! (`git log -1 -- projects/<id>`) and the newest modification time of its
 //! model files in the synced folder, in Unix seconds; `None` when neither
@@ -48,6 +61,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
+use crate::groups::{self, Tree};
 use crate::models::is_model;
 use crate::writeup::{self, FrontMatter};
 
@@ -56,6 +70,10 @@ pub const PROJECTS_DIR: &str = "projects";
 
 /// Files counted as a project's sources (lower-case, without the dot).
 pub const SOURCE_EXTENSIONS: &[&str] = &["py", "scad", "sc"];
+
+/// The main clone's folders whose markdown files are notes: the knowledge
+/// base and the resources.
+pub const NOTES_DIRS: &[&str] = &["kb", "resources"];
 
 /// Folders never walked into.
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "__pycache__", ".venv"];
@@ -84,6 +102,8 @@ pub struct Project {
     pub models: Vec<Model>,
     /// The project's source files in the main clone, sorted by path.
     pub sources: Vec<Source>,
+    /// Its `library.yaml`: groups, wanted models, missing entries (#929).
+    pub tree: Tree,
 }
 
 /// One model: a stem and the files that share it.
@@ -99,6 +119,8 @@ pub struct Model {
     pub formats: Vec<ModelFile>,
     /// The repo-relative path of its STL, the one format the page draws.
     pub preview: Option<String>,
+    /// The group its `library.yaml` entry places it in; `None` is the top level.
+    pub group: Option<String>,
 }
 
 /// One file of a model, in the synced model folder.
@@ -131,11 +153,23 @@ pub struct LooseFolder {
     pub models: Vec<Model>,
 }
 
+/// One note in the main clone (#928).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Note {
+    /// Repo-relative, with its extension: what the doc route takes.
+    pub path: String,
+    /// Its first `# ` heading, else the file's stem.
+    pub title: String,
+    /// The `kb/` subfolder holding it, else its top folder's name.
+    pub group: String,
+}
+
 /// Everything the page reads: the scan route's JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Library {
     pub projects: Vec<Project>,
     pub loose: Vec<LooseFolder>,
+    pub notes: Vec<Note>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -166,7 +200,28 @@ pub fn library(main_clone: &Path, models: &Path) -> io::Result<Library> {
         .into_iter()
         .map(|(path, files)| LooseFolder { path, models: group(files) })
         .collect();
-    Ok(Library { projects, loose })
+    Ok(Library { projects, loose, notes: notes(main_clone) })
+}
+
+/// Every note under [`NOTES_DIRS`] in `main_clone`, sorted by path. A
+/// missing folder holds none; an unreadable file is skipped.
+pub fn notes(main_clone: &Path) -> Vec<Note> {
+    let mut out = Vec::new();
+    for top in NOTES_DIRS {
+        walk(&main_clone.join(top), &mut |file, name| {
+            if !has_extension(name, &["md"]) {
+                return;
+            }
+            let (Some(rel), Ok(text)) = (relative(main_clone, file), fs::read_to_string(file)) else { return };
+            let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name);
+            let title = writeup::parse(&text).title.unwrap_or_else(|| stem.to_string());
+            let parts: Vec<&str> = rel.split('/').collect();
+            let group = if *top == "kb" && parts.len() > 2 { parts[1] } else { top };
+            out.push(Note { group: group.to_string(), title, path: rel });
+        });
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
 }
 
 /// Scans every project, sorted by id. A missing `projects/` folder is an
@@ -188,8 +243,28 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
 
     let mut out = Vec::new();
     for id in ids {
-        let folder = root.join(&id);
-        let Ok(text) = fs::read_to_string(folder.join("README.md")) else { continue };
+        if let Some(project) = project(main_clone, models, &id)? {
+            out.push(project);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `id` can name a project folder: one plain, visible name.
+pub fn is_project_id(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('.') && !id.contains(['/', '\\', '\0'])
+}
+
+/// Scans one project; `None` when `id` names no project (see the module
+/// header). An unreadable `library.yaml` is an error, not a missing tree.
+pub fn project(main_clone: &Path, models: &Path, id: &str) -> io::Result<Option<Project>> {
+    if !is_project_id(id) {
+        return Ok(None);
+    }
+    let id = id.to_string();
+    {
+        let folder = main_clone.join(PROJECTS_DIR).join(&id);
+        let Ok(text) = fs::read_to_string(folder.join("README.md")) else { return Ok(None) };
         let w = writeup::parse(&text);
         let path = format!("{PROJECTS_DIR}/{id}");
 
@@ -203,7 +278,12 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
                 newest_model = newest_model.max(mtime(file));
             }
         });
-        let model_list = group(files);
+        let mut model_list = group(files);
+        let stems = model_list.iter().map(|m| m.path.clone()).collect();
+        let (tree, placed) = groups::view(&groups::read(&folder)?, &stems);
+        for m in &mut model_list {
+            m.group = placed.get(&m.path).cloned();
+        }
         let mut sources = Vec::new();
         walk(&folder, &mut |file, name| {
             if has_extension(name, SOURCE_EXTENSIONS) {
@@ -214,7 +294,7 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
         });
         sources.sort_by(|a, b| a.path.cmp(&b.path));
 
-        out.push(Project {
+        Ok(Some(Project {
             title: w.title.clone().unwrap_or_else(|| id.clone()),
             status: w.status,
             tags: w.tags,
@@ -227,11 +307,11 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
             next_step: w.next_step,
             models: model_list,
             sources,
+            tree,
             id,
             path,
-        });
+        }))
     }
-    Ok(out)
 }
 
 /// Groups model files (repo-relative path, path on disk) into models by
@@ -257,7 +337,7 @@ fn group(files: Vec<(String, std::path::PathBuf)>) -> Vec<Model> {
                 Some((f, n)) => (f.to_string(), n.to_string()),
                 None => (String::new(), path.clone()),
             };
-            Model { path, name, folder, formats, preview }
+            Model { path, name, folder, formats, preview, group: None }
         })
         .collect()
 }

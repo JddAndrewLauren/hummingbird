@@ -7,8 +7,9 @@ describe("the route", () => {
     expect(parseRoute("?order=most&project=herb-planter&model=projects%2Fherb-planter%2Fpot")).toEqual({
       project: "herb-planter",
       model: "projects/herb-planter/pot",
+      doc: null,
     });
-    expect(parseRoute("")).toEqual({ project: null, model: null });
+    expect(parseRoute("")).toEqual({ project: null, model: null, doc: null });
   });
   it("writes one, keeping the order", () => {
     const here = "http://127.0.0.1:4926/?order=recent";
@@ -17,8 +18,17 @@ describe("the route", () => {
     expect(parseRoute(new URL(routeHref(`http://h${opened}`, { project: "phone-stand", model: "a b/c" }), "http://h").search)).toEqual({
       project: "phone-stand",
       model: "a b/c",
+      doc: null,
     });
     expect(routeHref(`http://h${opened}`, { project: null, model: null })).toBe("/?order=recent");
+  });
+});
+
+describe("the reader's route", () => {
+  it("opens a document over a project, and anything without one closes it", () => {
+    const opened = routeHref("http://h/?project=herb-planter", { project: "herb-planter", model: null, doc: "kb/materials/petg.md" });
+    expect(parseRoute(new URL(opened, "http://h").search)).toEqual({ project: "herb-planter", model: null, doc: "kb/materials/petg.md" });
+    expect(routeHref(`http://h${opened}`, { project: "herb-planter", model: null })).toBe("/?project=herb-planter");
   });
 });
 

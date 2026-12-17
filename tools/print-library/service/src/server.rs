@@ -1,5 +1,6 @@
-//! The loopback server: the scan route, the file route, the change stream
-//! and the built page (#926, #927, #935).
+//! The loopback server: the scan route, the file route, the doc route, the
+//! change stream and the built page (#926, #927, #928, #935), and the group
+//! writes (#929).
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -8,10 +9,10 @@
 //!   (`127.0.0.1`, `localhost`, `[::1]`) with the port it is serving on, so a
 //!   page on another origin cannot reach it through DNS rebinding;
 //! - it refuses (403) any request that could write (anything but `GET`,
-//!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's. No route
-//!   writes yet; the rule is in place for the slices that add them.
+//!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
-//! It holds no hummingbird token and never calls the authority.
+//! It writes nothing but each project's `library.yaml` (#929), and holds no
+//! hummingbird token and never calls the authority.
 //!
 //! Routes:
 //!
@@ -25,6 +26,24 @@
 //!   `change` event whose data is its sequence number (`crate::watch` says
 //!   what counts); a `: keep` comment every [`KEEPALIVE`] finds pages that
 //!   went away. The page answers an event by refetching `/api/projects`.
+//! - `GET /api/doc/<path>`: one document from the **main clone**, `<path>`
+//!   being its repo-relative path, percent-encoded (#928): a markdown file's
+//!   raw text, or an image a document shows. Read-only and confined to the
+//!   main clone the way the file route is to the synced folder, see
+//!   [`document`].
+//! - The group writes (#929), each a JSON body naming the `revision` of the
+//!   project's `library.yaml` it was based on (`tree.revision` in the scan),
+//!   each answering `{"project": <the project, scanned afresh>}` plus the
+//!   new `id` when one was made. The rules are `crate::groups`'s:
+//!   - `POST /api/projects/<id>/groups` `{revision, name, kind, parent?, note?}`;
+//!   - `PATCH /api/projects/<id>/groups/<group>` `{revision, name?, note?,
+//!     kind?, status?, state?}`;
+//!   - `POST /api/projects/<id>/wanted` `{revision, name, source?, group?}`.
+//!
+//!   409 when the file changed on disk since that revision, or cannot be
+//!   read (nothing is written either way: the page reloads); 404 for a
+//!   project or group that is not there; 422 for a request that is wrong;
+//!   413 for a body over [`MAX_BODY`].
 //! - anything else under `/api/`: 404.
 //! - every other `GET`: a file from the built page (`page/dist`), `/` being
 //!   `index.html`. 503 when the page has not been built.
@@ -43,7 +62,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use crate::scan;
+use crate::{groups, scan};
 use crate::watch::{self, Hub};
 
 /// The change stream's content type: an answer with it is a stream to hold
@@ -95,8 +114,17 @@ pub fn is_loopback_host(host: &str, port: u16) -> bool {
     p.parse::<u16>() == Ok(port) && matches!(name.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "[::1]")
 }
 
-/// Answers one request. `host` and `origin` are the headers, if sent.
+/// The largest request body a write route reads.
+pub const MAX_BODY: usize = 64 * 1024;
+
+/// Answers one request with no body. `host` and `origin` are the headers,
+/// if sent.
 pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: Option<&str>) -> Reply {
+    handle_with_body(site, method, url, host, origin, b"")
+}
+
+/// Answers one request, `body` being what it sent (the write routes read it).
+pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>, origin: Option<&str>, body: &[u8]) -> Reply {
     let Some(host) = host.filter(|h| is_loopback_host(h, site.port)) else {
         return Reply::text(421, "refused: this service answers only on loopback");
     };
@@ -130,6 +158,15 @@ pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: 
         }
         return model_file(&site.models, rel);
     }
+    if let Some(rel) = path.strip_prefix("/api/doc/") {
+        if method != "GET" && method != "HEAD" {
+            return Reply::text(405, "method not allowed: documents are read-only here");
+        }
+        return document(&site.main_clone, rel);
+    }
+    if let Some(rest) = path.strip_prefix("/api/projects/") {
+        return group_write(site, method, rest, body);
+    }
     if path.starts_with("/api/") {
         return Reply::text(404, "no such route");
     }
@@ -137,6 +174,70 @@ pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: 
         return Reply::text(405, "method not allowed");
     }
     static_file(&site.page, path)
+}
+
+#[derive(serde::Deserialize)]
+struct Based<T> {
+    revision: String,
+    #[serde(flatten)]
+    change: T,
+}
+
+/// The group writes, `rest` being the path after `/api/projects/`.
+fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
+    let parts: Vec<&str> = rest.split('/').collect();
+    let route = match (method, parts.as_slice()) {
+        ("POST", [_, "groups"]) => "group",
+        ("PATCH", [_, "groups", _]) => "patch",
+        ("POST", [_, "wanted"]) => "wanted",
+        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"]) => return Reply::text(405, "method not allowed"),
+        _ => return Reply::text(404, "no such route"),
+    };
+    let Some(id) = percent_decode(parts[0]).filter(|id| scan::is_project_id(id)) else {
+        return Reply::text(404, "no such project");
+    };
+    let dir = site.main_clone.join(scan::PROJECTS_DIR).join(&id);
+    if !dir.join("README.md").is_file() {
+        return Reply::text(404, "no such project");
+    }
+    if body.len() > MAX_BODY {
+        return Reply::text(413, "the request body is too large");
+    }
+    fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<Based<T>, Reply> {
+        serde_json::from_slice(body).map_err(|e| Reply::text(422, &format!("the request body is wrong: {e}")))
+    }
+    let made = match route {
+        "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(Some)),
+        "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(Some)),
+        _ => {
+            let Some(group) = percent_decode(parts[2]) else { return Reply::text(404, "no such group") };
+            parse::<groups::GroupPatch>(body).map(|b| groups::update_group(&dir, &b.revision, &group, b.change).map(|()| None))
+        }
+    };
+    let made = match made {
+        Err(reply) => return reply,
+        Ok(Ok(made)) => made,
+        Ok(Err(e)) => {
+            let status = match e {
+                groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
+                groups::WriteError::NoGroup(_) => 404,
+                groups::WriteError::Invalid(_) => 422,
+                groups::WriteError::Io(_) => 500,
+            };
+            return Reply::text(status, &e.to_string());
+        }
+    };
+    match scan::project(&site.main_clone, &site.models, &id) {
+        Ok(Some(project)) => {
+            let mut json = serde_json::json!({ "project": project });
+            if let Some(made) = made {
+                json["id"] = made.into();
+            }
+            Reply { status: if route == "patch" { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
+        }
+        Ok(None) => Reply::text(404, "no such project"),
+        Err(e) => Reply::text(500, &format!("scan failed: {e}")),
+    }
 }
 
 /// One model file from the synced folder `models`, by its percent-encoded
@@ -176,6 +277,60 @@ fn model_file(models: &Path, encoded: &str) -> Reply {
             let stl = name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("stl"));
             Reply { status: 200, content_type: if stl { "model/stl" } else { "application/octet-stream" }, body }
         }
+        Err(_) => Reply::text(404, "not found"),
+    }
+}
+
+/// What the doc route serves, by lower-case extension: markdown as text, and
+/// the images a document may show. SVG is left out on purpose: opened on its
+/// own it would run script on this service's origin.
+const DOCUMENTS: &[(&str, &str)] = &[
+    ("md", "text/markdown; charset=utf-8"),
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+];
+
+/// One document from the main clone `main_clone`, by its percent-encoded
+/// repo-relative path (#928). It **cannot be walked out of the main clone**,
+/// by the file route's rules ([`model_file`]), and each refuses with 403:
+///
+/// - after decoding, the path must be relative and every component a plain
+///   name: no `..`, no `.`, no root, no empty path, no NUL byte;
+/// - no component may start with `.`, so `.git` and every other hidden file
+///   stays unread;
+/// - it must end in one of [`DOCUMENTS`]' extensions, so sources and
+///   anything else in the clone are not served;
+/// - the file it resolves to, symlinks followed, must still be inside the
+///   main clone as resolved, and not in a hidden folder there, so a link
+///   pointing out (or into `.git`) is refused.
+///
+/// A path that passes and names nothing is 404. Nothing here writes.
+fn document(main_clone: &Path, encoded: &str) -> Reply {
+    const REFUSED: &str = "refused: the doc route serves documents inside the notebook's main clone only";
+    let Some(rel) = percent_decode(encoded) else { return Reply::text(403, REFUSED) };
+    let rel_path = Path::new(&rel);
+    let plain = !rel.is_empty()
+        && !rel.contains('\0')
+        && rel_path.components().all(|c| matches!(c, Component::Normal(n) if !n.to_string_lossy().starts_with('.')));
+    let ext = rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let Some((_, content_type)) = DOCUMENTS.iter().find(|(e, _)| *e == ext) else { return Reply::text(403, REFUSED) };
+    if !plain {
+        return Reply::text(403, REFUSED);
+    }
+    let Ok(root) = fs::canonicalize(main_clone) else { return Reply::text(404, "not found") };
+    let Ok(target) = fs::canonicalize(main_clone.join(rel_path)) else { return Reply::text(404, "not found") };
+    let Ok(inside) = target.strip_prefix(&root) else { return Reply::text(403, REFUSED) };
+    if inside.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+        return Reply::text(403, REFUSED);
+    }
+    if !target.is_file() {
+        return Reply::text(404, "not found");
+    }
+    match fs::read(&target) {
+        Ok(body) => Reply { status: 200, content_type, body },
         Err(_) => Reply::text(404, "not found"),
     }
 }
@@ -236,7 +391,9 @@ pub fn serve(site: Site) -> io::Result<()> {
     let _watch = watch::start(&[&site.main_clone, &site.models], Arc::clone(&hub)).map_err(io::Error::other)?;
     let server = tiny_http::Server::http(("127.0.0.1", site.port)).map_err(io::Error::other)?;
     println!("print-library: serving http://127.0.0.1:{}/", site.port);
-    for request in server.incoming_requests() {
+    // One request at a time: a write's read, check and rename are never
+    // interleaved with another's.
+    for mut request in server.incoming_requests() {
         let header = |name: &'static str| {
             request
                 .headers()
@@ -246,7 +403,11 @@ pub fn serve(site: Site) -> io::Result<()> {
         };
         let (host, origin) = (header("Host"), header("Origin"));
         let method = request.method().as_str().to_string();
-        let reply = handle(&site, &method, request.url(), host.as_deref(), origin.as_deref());
+        let mut body = Vec::new();
+        // Read one byte past the limit, so an oversized body is refused (413), not cut.
+        let _ = io::Read::read_to_end(&mut io::Read::take(request.as_reader(), MAX_BODY as u64 + 1), &mut body);
+        let url = request.url().to_string();
+        let reply = handle_with_body(&site, &method, &url, host.as_deref(), origin.as_deref(), &body);
         if reply.status == 200 && reply.content_type == EVENT_STREAM {
             let changes = hub.subscribe();
             let writer = request.into_writer();
