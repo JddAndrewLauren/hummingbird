@@ -132,11 +132,39 @@ pub fn parse(text: &str) -> Writeup {
     }
 }
 
+/// Where the front matter closes: the index, among `lines` (the lines after
+/// the opening `---`, without their terminators), of its closing `---`, or
+/// `None` when it is never closed. The editor (`crate::edit`) asks the same
+/// question, so the two always agree on where the body starts.
+///
+/// A `# ` line is a YAML comment when the front matter closes after it, and
+/// the title of a front matter that is never closed otherwise: the first
+/// `---` after a `# ` line closes the front matter only when every line
+/// from the `# ` line to it could be front matter (a `key: value`, a
+/// comment, an indented or `- ` line, or a blank). So a title, a blank and
+/// prose followed by a `---` rule further down still read as a body under
+/// an unclosed front matter, as they did before.
+pub(crate) fn closing<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    let mut hash = false;
+    for (i, line) in lines.into_iter().enumerate() {
+        if line.trim_end() == "---" {
+            return Some(i);
+        }
+        if line.starts_with("# ") {
+            hash = true;
+        } else if hash && !(line.trim().is_empty() || line.starts_with('#') || line.starts_with([' ', '\t']) || line.starts_with("- ") || field(line).is_some()) {
+            return None;
+        }
+    }
+    None
+}
+
 /// Splits off the front matter: its kind, its `key: value` pairs, and the body.
 fn split_front_matter(text: &str) -> (FrontMatter, Vec<(String, String)>, &str) {
     let Some(rest) = text.strip_prefix("---\n") else {
         return (FrontMatter::Missing, Vec::new(), text);
     };
+    let closed = closing(rest.split_inclusive('\n').map(|l| l.trim_end_matches('\n'))).is_some();
     let mut fields = Vec::new();
     let mut offset = 0;
     for line in rest.split_inclusive('\n') {
@@ -144,7 +172,7 @@ fn split_front_matter(text: &str) -> (FrontMatter, Vec<(String, String)>, &str) 
         if bare.trim_end() == "---" {
             return (FrontMatter::Ok, fields, &rest[offset + line.len()..]);
         }
-        if bare.starts_with("# ") {
+        if bare.starts_with("# ") && !closed {
             // Never closed: the title starts the body.
             return (FrontMatter::Malformed, fields, &rest[offset..]);
         }

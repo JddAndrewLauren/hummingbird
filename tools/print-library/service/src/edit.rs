@@ -182,16 +182,13 @@ impl Doc {
         if self.lines.first().map(|l| content(l)) != Some("---") || terminator(&self.lines[0]).is_empty() {
             return Front::Missing;
         }
-        for (i, line) in self.lines.iter().enumerate().skip(1) {
-            let c = content(line);
-            if c.trim_end() == "---" {
-                return Front::Ok { close: i };
-            }
-            if c.starts_with("# ") {
-                return Front::Malformed { body: i };
-            }
+        // A `# ` line inside a closed front matter is a comment, never the
+        // title (`writeup::closing` decides it for both).
+        if let Some(i) = crate::writeup::closing(self.lines.iter().skip(1).map(|l| content(l))) {
+            return Front::Ok { close: i + 1 };
         }
-        Front::Malformed { body: self.lines.len() }
+        let body = (1..self.lines.len()).find(|&i| content(&self.lines[i]).starts_with("# "));
+        Front::Malformed { body: body.unwrap_or(self.lines.len()) }
     }
 
     fn body_start(&self) -> usize {
@@ -430,6 +427,35 @@ mod tests {
         let out = edit(HERB, Field::Status("printing".into()));
         assert_eq!(changed(HERB, &out), [("status: designing   # still drawing\n".into(), "status: printing   # still drawing\n".into())]);
         assert_eq!(parse(&out).status.as_deref(), Some("printing"));
+    }
+
+    /// A closed front matter that opens with a `# ` comment line (#931 review).
+    const COMMENTED: &str = "---\n# notebook fields\nstatus: idea\n# tags below\ntags: [a]\n---\n# Real title\n\nLead.\n\n## Goal\n\nG.\n\n## Next step\n\nOld step.\n";
+
+    #[test]
+    fn a_comment_line_in_closed_front_matter_survives_every_field_edit() {
+        let one = |f: Field, from: &str, to: &str| {
+            let out = edit(COMMENTED, f);
+            assert_eq!(out, COMMENTED.replacen(from, to, 1), "only `{from}` changes");
+            let w = parse(&out);
+            assert_eq!(w.front_matter, crate::writeup::FrontMatter::Ok);
+            out
+        };
+        assert_eq!(parse(&one(Field::Title("New".into()), "# Real title\n", "# New\n")).title.as_deref(), Some("New"));
+        assert_eq!(parse(&one(Field::Status("printing".into()), "status: idea\n", "status: printing\n")).status.as_deref(), Some("printing"));
+        assert_eq!(parse(&one(Field::Tags(vec!["b".into(), "c".into()]), "tags: [a]\n", "tags: [b, c]\n")).tags, ["b", "c"]);
+        assert_eq!(parse(&one(Field::Description("D.".into()), "\nLead.\n", "\nD.\n")).description, "D.");
+        assert_eq!(parse(&one(Field::NextStep("New step.".into()), "Old step.\n", "New step.\n")).next_step, "New step.");
+        let w = parse(COMMENTED);
+        assert_eq!((w.title.as_deref(), w.status.as_deref(), w.tags.len()), (Some("Real title"), Some("idea"), 1), "the reader agrees");
+    }
+
+    #[test]
+    fn an_unclosed_front_matter_still_ends_at_its_title_even_with_a_rule_further_down() {
+        let text = "---\nstatus: idea\n# Lamp shade\n\nA shade.\n\n---\n\n## Research\n";
+        let out = edit(text, Field::Description("B.".into()));
+        assert_eq!(out, text.replacen("A shade.", "B.", 1));
+        assert_eq!(parse(&out).title.as_deref(), Some("Lamp shade"));
     }
 
     #[test]

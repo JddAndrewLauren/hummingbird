@@ -190,6 +190,14 @@ mod tests {
         assert_eq!(fill("# X\n", "Y", "2026-12-17").unwrap(), "# Y\n");
     }
 
+    #[test]
+    fn a_comment_line_in_the_template_front_matter_is_kept() {
+        let template = "---\n# fields the notebook reads\nstatus: idea\nstarted: YYYY-MM-DD\n---\n# Project name\n\nWhat it is.\n";
+        let text = fill(template, "Bench light", "2026-12-17").unwrap();
+        assert_eq!(text, "---\n# fields the notebook reads\nstatus: idea\nstarted: 2026-12-17\n---\n# Bench light\n\nWhat it is.\n");
+        assert_eq!(parse(&text).title.as_deref(), Some("Bench light"));
+    }
+
     fn library() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let (clone, models) = (dir.path().join("notebook"), dir.path().join("models"));
