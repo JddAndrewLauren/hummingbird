@@ -168,7 +168,7 @@ describe("inside a group", () => {
     expect(parent).not.toContain(">90 mm<");
   });
   it("keeps the group in the URL", () => {
-    expect(parseRoute("?project=herb-planter&group=v90")).toEqual({ project: "herb-planter", group: "v90", model: null });
+    expect(parseRoute("?project=herb-planter&group=v90")).toEqual({ project: "herb-planter", group: "v90", model: null, doc: null });
     expect(routeHref("http://h/?project=herb-planter&group=v90", { project: "herb-planter", group: null, model: null })).toBe("/?project=herb-planter");
   });
 });

@@ -1,13 +1,14 @@
 // Inside one project (#927, #929): the breadcrumbs across the top, the
 // outline of its groups on the left, and on the right the open level: the
-// project's top level (the write-up's header, read-only) or a group (its
+// project's top level (the write-up's header, read-only, with a way to read
+// the whole write-up in the reader, #928) or a group (its
 // name, description, kind, a part's status and an iteration's state, each
 // edited in place). Under either: its child groups as cards, sectioned by
 // kind with the kind's one-line meaning, then the files directly in it,
 // the wanted models (no file yet) and the entries whose file is gone.
 // Pure: it draws what it is given, so the tests render it without a server;
 // `onEdit` absent draws it read-only.
-import { ChevronRight, FilePlus2, FileX2 } from "lucide-react";
+import { BookOpen, ChevronRight, FilePlus2, FileX2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { GroupPatch } from "./api";
 import { Editable } from "./Editable";
@@ -34,12 +35,15 @@ export interface ProjectPageProps {
   onEdit?: (id: string, patch: GroupPatch) => Promise<void>;
   /** A write's outcome worth saying, above the page. */
   notice?: string | null;
+  /** The page's URL for the write-up open in the reader, and opening it (#928). */
+  readHref?: string;
+  onRead?: () => void;
 }
 
 const nothing = () => {};
 const plain = (e: React.MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
 
-export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, notice = null }: ProjectPageProps) {
+export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, notice = null, readHref, onRead }: ProjectPageProps) {
   const tree = useMemo(() => buildTree(p), [p]);
   const node = nodeFor(tree, group);
   const crumbs = pathTo(node);
@@ -104,7 +108,7 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
       <div className="split">
         <Outline root={tree.root} current={node} open={open} onToggle={toggle} href={hrefOf} onOpen={openNode} />
         <div className="level" data-level={node.id ?? ""}>
-          {node.group ? <GroupHead node={node} onEdit={onEdit} /> : <WriteupHead project={p} />}
+          {node.group ? <GroupHead node={node} onEdit={onEdit} /> : <WriteupHead project={p} readHref={readHref} onRead={onRead} />}
           <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} />
         </div>
       </div>
@@ -112,7 +116,7 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
   );
 }
 
-function WriteupHead({ project: p }: { project: Project }) {
+function WriteupHead({ project: p, readHref, onRead }: { project: Project; readHref?: string; onRead?: () => void }) {
   return (
     <section className="project-head">
       <div className="tags">
@@ -124,6 +128,21 @@ function WriteupHead({ project: p }: { project: Project }) {
         ))}
       </div>
       {p.description && <p className="lead">{p.description}</p>}
+      {readHref && onRead && (
+        <a
+          className="btn"
+          href={readHref}
+          data-read={p.path}
+          onClick={(e) => {
+            if (!plain(e)) return;
+            e.preventDefault();
+            onRead();
+          }}
+        >
+          <BookOpen size={16} aria-hidden />
+          Read the whole project
+        </a>
+      )}
       {p.next_step && (
         <div className="card accent next-step">
           <span className="hb-meta">Next step</span>

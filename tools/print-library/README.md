@@ -55,6 +55,9 @@ glossary and is not this tool's.
   **superseded**) or a plain **group**.
 - **Wanted model**: a model with a name and an optional source link but no
   file yet.
+- **Note**: a markdown file in the notebook's knowledge base (`kb/`) or its
+  resources (`resources/`); its title is its first `# ` heading.
+- **Document**: a write-up or a note, as the reader opens it.
 
 ## Configuration
 
@@ -154,6 +157,23 @@ download links, and the project's sources. Below the front page's grid,
 under no project. Where the page is lives in the URL (`?project=<id>`,
 `&model=<stem>`), so back, the wordmark and the breadcrumb all return.
 
+Since #928 the header has a **search** button (and the `/` key, when no
+field has focus) that opens a card hung under it, in the shape of
+hummingbird's Recall: type to narrow, Enter opens the first result, Escape
+closes. It matches names only, never a document's text: projects by title,
+description and tags, groups (#929) and models by name, notes by title or
+file name. Each result says where it lives (a group its project and the
+groups above it, a model its project or loose folder, a note its path);
+name matches come before a project that only mentions the word. Picking a
+project opens it, a group its level in the project, a model its viewer
+(over its project), a note the **reader**. "Read the whole project" on a project page opens its
+write-up there too. The reader renders the markdown (tables included; raw
+HTML never), opens a relative link to another markdown document in the
+same reader, loads a relative image through the doc route, opens external
+links in a new tab, and leaves any other link as plain text. Its document
+lives in the URL (`&doc=<path>`); closing it returns past every document
+opened in it.
+
 Since #929 a project page is an **outline** of the project's groups on the
 left (each row folding, with a live count of the models and wanted models
 below it), **breadcrumbs** across the top, and the open level on the right:
@@ -180,20 +200,30 @@ notebook and writes one kind of file there, each project's `library.yaml`
 The routes:
 
 - `GET /api/projects`: every project as `service/src/scan.rs` describes it,
-  with its models and sources, and the loose model folders, read from disk
-  on every request.
+  with its models and sources, the loose model folders, and the notes,
+  read from disk on every request.
 - `GET /api/file/<path>`: one model file from the synced model folder, by
   its repo-relative path. Read-only (any other method is refused), and it
   cannot be walked out of that folder: a path with `..`, a root or a NUL
   (encoded or not), a file that is not a model file, or a link that
   resolves outside the folder is refused with 403. Sources in the main
   clone are named on the page, never served.
+- `GET /api/doc/<path>`: one document from the main clone, by its
+  repo-relative path: a markdown file's raw text, or a PNG, JPEG, GIF or
+  WebP image (SVG is not served: opened on its own it would run script on
+  this origin). Read-only, and confined to the main clone by the file
+  route's rules, plus one: no hidden component (so nothing under `.git`),
+  requested or resolved. Anything else is refused with 403.
 - `POST /api/projects/<id>/groups`, `PATCH /api/projects/<id>/groups/<group>`
   and `POST /api/projects/<id>/wanted` (#929): create a group, change one,
   add a wanted model. Each JSON body names the `revision` of the project's
   `library.yaml` the page read; each answers the project scanned afresh.
   409 when the file changed on disk since (nothing is written; the page
   reloads), 422 for a request that is wrong.
+
+The page's design tokens (`page/src/design/tokens/`) and webfonts
+(`page/public/fonts/`) are byte-for-byte copies of client/web's, made by
+`pnpm copy-design`; `page/src/design/drift.test.ts` fails when they drift.
 
 ## library.yaml
 
@@ -249,10 +279,6 @@ wanted:                   # models with no file yet
   from the page.
 - **Models are never moved on disk.** A group is a view over the files.
 
-The page's design tokens (`page/src/design/tokens/`) and webfonts
-(`page/public/fonts/`) are byte-for-byte copies of client/web's, made by
-`pnpm copy-design`; `page/src/design/drift.test.ts` fails when they drift.
-
 ## Demo: the fixture library
 
 ```sh
@@ -265,8 +291,9 @@ them) and serves it. It never reads the real notebook. The fixture is made
 up: one large project with designs, parts, variations and iterations (and
 one model with no STL), its `library.yaml` nesting them with an empty part,
 a wanted model and an entry whose file is gone; a few flat ones; one
-write-up with no front matter, one whose front matter is never closed; and
-two loose model folders.
+write-up with no front matter, one whose front matter is never closed; two
+loose model folders; and a few notes under `kb/` and `resources/` (one with
+an image), linked to and from the herb planter's write-up.
 
 Two rigs in `docs/agents/rigs.yaml` run the page: `print-library-demo`
 (the fixture, fresh on every start) and `print-library-live` (the

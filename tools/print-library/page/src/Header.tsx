@@ -1,9 +1,12 @@
 // The hummingbird-style header (#926), after client/web's shell header: the
 // wordmark, the page title, a count, and light/dark. Inside a project
 // (#927) the title is the project's and the wordmark is a way back to the
-// front page. New (#929) adds a group or a wanted model inside a project;
-// on the front page it is not offered yet.
-import { Feather, Moon, Sun } from "lucide-react";
+// front page. Search (#928) sits on the right, where hummingbird puts it,
+// and its card hangs from the button. New (#929) sits beside it and adds a
+// group or a wanted model inside a project; on the front page it is not
+// offered yet.
+import { Feather, Moon, Search, Sun } from "lucide-react";
+import { SEARCH_TRIGGER_ID } from "./SearchCard";
 import type { Theme } from "./theme";
 
 export interface HeaderProps {
@@ -15,11 +18,13 @@ export interface HeaderProps {
   onHome: () => void;
   theme: Theme;
   onTheme: () => void;
-  /** Opens New; absent, the button is not shown. */
+  /** Opens the search card (#928); the `/` key does the same. */
+  onSearch: () => void;
+  /** Opens New (#929); absent, the button is not shown. */
   onNew?: () => void;
 }
 
-export function Header({ title, badge, homeHref, onHome, theme, onTheme, onNew }: HeaderProps) {
+export function Header({ title, badge, homeHref, onHome, theme, onTheme, onSearch, onNew }: HeaderProps) {
   const next = theme === "dark" ? "light" : "dark";
   return (
     <header className="hb-header">
@@ -37,6 +42,9 @@ export function Header({ title, badge, homeHref, onHome, theme, onTheme, onNew }
       </a>
       <h1 className="hb-header-title">{title}</h1>
       {badge !== null && <span className="badge">{badge}</span>}
+      <button type="button" className="iconbtn" id={SEARCH_TRIGGER_ID} onClick={onSearch} title="Search ( / )" aria-label="Search">
+        <Search size={18} aria-hidden />
+      </button>
       {onNew && (
         <button type="button" className="btn primary" id="new-trigger" onClick={onNew} title="New (c)" aria-keyshortcuts="c">
           <Feather size={17} aria-hidden />

@@ -60,7 +60,7 @@ export function NewCard({ root, at, onAdd, onClose }: NewCardProps) {
 
   return (
     <div className="scrim pops" onMouseDown={onClose}>
-      <form className="pop card" role="dialog" aria-label="New" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
+      <form className="pop card new-card" role="dialog" aria-label="New" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
         <label className="field big">
           <Feather size={18} aria-hidden />
           <input ref={input} value={name} onChange={(e) => setName(e.target.value)} placeholder={`Name the ${what === "group" ? KIND_WORDS[kind].one : "model"}`} aria-label="Name" autoComplete="off" />

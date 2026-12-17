@@ -32,6 +32,13 @@
 //! project's folder (a folder outside `projects/`, or a `projects/<x>` with
 //! no write-up), grouped by the folder that holds them, sorted by path.
 //!
+//! **notes** (#928): every markdown file under the main clone's
+//! [`NOTES_DIRS`] (its knowledge base and its resources), with its title (the
+//! first `# ` heading, else the file's stem) and its **group**: the `kb/`
+//! subfolder it sits in, or the top folder's own name when it sits directly
+//! in it or under `resources/`. Sorted by path. Search finds them by name;
+//! the reader opens them through the doc route (`crate::server`).
+//!
 //! **tree** (#929): the project's `library.yaml`, as `crate::groups`
 //! reads it: its groups, wanted models and missing entries, and the
 //! revision a write must name. Each model's **group** is the group its entry
@@ -63,6 +70,10 @@ pub const PROJECTS_DIR: &str = "projects";
 
 /// Files counted as a project's sources (lower-case, without the dot).
 pub const SOURCE_EXTENSIONS: &[&str] = &["py", "scad", "sc"];
+
+/// The main clone's folders whose markdown files are notes: the knowledge
+/// base and the resources.
+pub const NOTES_DIRS: &[&str] = &["kb", "resources"];
 
 /// Folders never walked into.
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "__pycache__", ".venv"];
@@ -142,11 +153,23 @@ pub struct LooseFolder {
     pub models: Vec<Model>,
 }
 
+/// One note in the main clone (#928).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Note {
+    /// Repo-relative, with its extension: what the doc route takes.
+    pub path: String,
+    /// Its first `# ` heading, else the file's stem.
+    pub title: String,
+    /// The `kb/` subfolder holding it, else its top folder's name.
+    pub group: String,
+}
+
 /// Everything the page reads: the scan route's JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Library {
     pub projects: Vec<Project>,
     pub loose: Vec<LooseFolder>,
+    pub notes: Vec<Note>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -177,7 +200,28 @@ pub fn library(main_clone: &Path, models: &Path) -> io::Result<Library> {
         .into_iter()
         .map(|(path, files)| LooseFolder { path, models: group(files) })
         .collect();
-    Ok(Library { projects, loose })
+    Ok(Library { projects, loose, notes: notes(main_clone) })
+}
+
+/// Every note under [`NOTES_DIRS`] in `main_clone`, sorted by path. A
+/// missing folder holds none; an unreadable file is skipped.
+pub fn notes(main_clone: &Path) -> Vec<Note> {
+    let mut out = Vec::new();
+    for top in NOTES_DIRS {
+        walk(&main_clone.join(top), &mut |file, name| {
+            if !has_extension(name, &["md"]) {
+                return;
+            }
+            let (Some(rel), Ok(text)) = (relative(main_clone, file), fs::read_to_string(file)) else { return };
+            let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name);
+            let title = writeup::parse(&text).title.unwrap_or_else(|| stem.to_string());
+            let parts: Vec<&str> = rel.split('/').collect();
+            let group = if *top == "kb" && parts.len() > 2 { parts[1] } else { top };
+            out.push(Note { group: group.to_string(), title, path: rel });
+        });
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
 }
 
 /// Scans every project, sorted by id. A missing `projects/` folder is an

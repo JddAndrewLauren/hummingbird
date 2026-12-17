@@ -4,18 +4,25 @@
 // model pushes a history entry, so the browser's back button, the wordmark
 // and the breadcrumb all return; the order is kept there too (`?order=`).
 // Closing the viewer goes back to the entry beneath it, so the page under
-// the sheet is exactly where it was. Since #929 a group inside the project
-// is in the URL too (`&group=`), and the page writes: New (the header's
-// button, or `c`) and the group's in-place edits go through `api.ts`, and
-// each answers the project afresh, which replaces the old one here, so the
-// outline, breadcrumbs and cards redraw without a reload. A write refused
-// because the file changed on disk reloads the library and says so.
+// the sheet is exactly where it was. The reader (#928) is the same: a
+// document opens over the page (`&doc=`), and closing it goes back.
+// Search (#928) opens from the header's button or the `/` key, and what it
+// picks is opened the same ways the page's own links open things.
+// Since #929 a group inside the project is in the URL too (`&group=`), and
+// the page writes: New (the header's button, or `c`) and the group's
+// in-place edits go through `api.ts`, and each answers the project afresh,
+// which replaces the old one here, so the outline, breadcrumbs and cards
+// redraw without a reload. A write refused because the file changed on
+// disk reloads the library and says so.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createGroup, createWanted, updateGroup, WriteRefused, type GroupPatch, type Written } from "./api";
 import { count } from "./format";
 import { Header } from "./Header";
 import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
+import { Reader } from "./Reader";
+import { SearchCard } from "./SearchCard";
+import { isEditable, isSearchHotkey, type Hit } from "./search";
 import { isOrder, type Order } from "./order";
 import { ProjectPage } from "./ProjectPage";
 import { parseRoute, routeHref, type Route } from "./route";
@@ -31,6 +38,14 @@ function orderFromUrl(): Order {
 
 /** Set on history entries this page pushed, so closing can go back. */
 const PUSHED = "print-library";
+/** A reader entry's state: how many documents deep the reader is, so
+ * closing it goes back past all of them at once. */
+const DOC_ENTRY = /^print-library:doc:(\d+)$/;
+const docEntry = (depth: number) => `print-library:doc:${depth}`;
+function docDepth(): number {
+  const m = typeof history.state === "string" ? DOC_ENTRY.exec(history.state) : null;
+  return m ? Number(m[1]) : 0;
+}
 
 export function App() {
   const [library, setLibrary] = useState<Library | null>(null);
@@ -38,6 +53,7 @@ export function App() {
   const [order, setOrder] = useState<Order>(orderFromUrl);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [route, setRoute] = useState<Route>(() => parseRoute(location.search));
+  const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -51,12 +67,30 @@ export function App() {
     return () => removeEventListener("popstate", pop);
   }, []);
 
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const hotkey = isSearchHotkey({
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        targetIsEditable: isEditable(e.target),
+        isComposing: e.isComposing,
+      });
+      if (!hotkey) return;
+      e.preventDefault();
+      setSearching(true);
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, []);
+
   const href = useCallback((to: Route) => routeHref(location.href, to), []);
   const go = useCallback(
-    (to: Route) => {
-      history.pushState(PUSHED, "", href(to));
+    (to: Route, state: string = PUSHED) => {
+      history.pushState(state, "", href(to));
       setRoute(to);
-      if (!to.model) scrollTo(0, 0);
+      if (!to.model && !to.doc) scrollTo(0, 0);
     },
     [href],
   );
@@ -71,6 +105,34 @@ export function App() {
       setRoute(to);
     }
   }, [route, href]);
+  // Closing the reader closes every document opened in it: back past each
+  // entry this page pushed for one, or, with none, drop `doc` in place.
+  const closeDoc = useCallback(() => {
+    const depth = docDepth();
+    if (depth > 0) history.go(-depth);
+    else {
+      const to = { ...route, doc: null };
+      history.replaceState(null, "", href(to));
+      setRoute(to);
+    }
+  }, [route, href]);
+  const docHref = useCallback((path: string) => href({ project: route.project, group: route.group, model: null, doc: path }), [route.project, route.group, href]);
+  const openDoc = useCallback(
+    (path: string) => go({ project: route.project, group: route.group, model: null, doc: path }, docEntry(route.doc ? docDepth() + 1 : 1)),
+    [route.project, route.group, route.doc, go],
+  );
+
+  const pick = (hit: Hit) => {
+    setSearching(false);
+    if (hit.kind === "project") go({ project: hit.target, model: null });
+    else if (hit.kind === "group") go({ project: hit.project, group: hit.target, model: null });
+    else if (hit.kind === "model") {
+      // The model's project goes beneath its viewer, so closing it lands there.
+      if (hit.project !== route.project) go({ project: hit.project, model: null });
+      go({ project: hit.project, model: hit.target });
+    }
+    else openDoc(hit.target);
+  };
 
   const chooseOrder = (o: Order) => {
     setOrder(o);
@@ -115,19 +177,20 @@ export function App() {
   // `c` opens New inside a project, unless something is being typed.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "c" || e.metaKey || e.ctrlKey || e.altKey || !project || route.model) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      if (e.key !== "c" || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || !project || route.model || route.doc || searching) return;
+      if (isEditable(e.target)) return;
       e.preventDefault();
       setAdding(true);
     };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
-  }, [project, route.model]);
+  }, [project, route.model, route.doc, searching]);
   const found = library && route.model ? findModel(library, route.model) : null;
   const openModel = (m: Model) => go({ project: route.project, group: route.group, model: m.path });
   const modelHref = (m: Model) => href({ project: route.project, group: route.group, model: m.path });
   const homeHref = href({ project: null, model: null });
+  const docTitle = (path: string) =>
+    library?.notes.find((n) => n.path === path)?.title ?? library?.projects.find((p) => `${p.path}/README.md` === path)?.title ?? path;
 
   const totalModels = library
     ? library.projects.reduce((n, p) => n + p.models.length, 0) + library.loose.reduce((n, f) => n + f.models.length, 0)
@@ -140,7 +203,16 @@ export function App() {
 
   return (
     <div className="screen">
-      <Header title={project ? project.title : "Projects"} badge={badge} homeHref={homeHref} onHome={home} theme={theme} onTheme={toggleTheme} onNew={project ? () => setAdding(true) : undefined} />
+      <Header
+        title={project ? project.title : "Projects"}
+        badge={badge}
+        homeHref={homeHref}
+        onHome={home}
+        theme={theme}
+        onTheme={toggleTheme}
+        onSearch={() => setSearching(true)}
+        onNew={project ? () => setAdding(true) : undefined}
+      />
       <main className="main">
         {error ? (
           <p className="empty">Could not read the notebook — {error}.</p>
@@ -171,6 +243,8 @@ export function App() {
             onGroup={openGroup}
             onEdit={project.tree.error ? undefined : editGroup}
             notice={notice}
+            readHref={docHref(`${project.path}/README.md`)}
+            onRead={() => openDoc(`${project.path}/README.md`)}
           />
         ) : (
           <Shelf
@@ -188,6 +262,8 @@ export function App() {
       </main>
       {adding && project && tree && !project.tree.error && <NewCard root={tree.root} at={nodeFor(tree, route.group)} onAdd={add} onClose={() => setAdding(false)} />}
       {found && <Viewer model={found.model} project={found.project} now={Date.now()} onClose={closeModel} />}
+      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} />}
+      {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>
   );
 }

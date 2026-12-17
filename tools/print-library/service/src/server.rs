@@ -1,5 +1,5 @@
-//! The loopback server: the scan route, the file route and the built page
-//! (#926, #927), and the group writes (#929).
+//! The loopback server: the scan route, the file route, the doc route and
+//! the built page (#926, #927, #928), and the group writes (#929).
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -20,6 +20,11 @@
 //! - `GET /api/file/<path>`: one model file from the **synced model folder**,
 //!   `<path>` being its repo-relative path, percent-encoded (#927). Read-only
 //!   (any other method is 405) and confined to that folder, see [`model_file`].
+//! - `GET /api/doc/<path>`: one document from the **main clone**, `<path>`
+//!   being its repo-relative path, percent-encoded (#928): a markdown file's
+//!   raw text, or an image a document shows. Read-only and confined to the
+//!   main clone the way the file route is to the synced folder, see
+//!   [`document`].
 //! - The group writes (#929), each a JSON body naming the `revision` of the
 //!   project's `library.yaml` it was based on (`tree.revision` in the scan),
 //!   each answering `{"project": <the project, scanned afresh>}` plus the
@@ -120,6 +125,12 @@ pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>
             return Reply::text(405, "method not allowed: model files are read-only here");
         }
         return model_file(&site.models, rel);
+    }
+    if let Some(rel) = path.strip_prefix("/api/doc/") {
+        if method != "GET" && method != "HEAD" {
+            return Reply::text(405, "method not allowed: documents are read-only here");
+        }
+        return document(&site.main_clone, rel);
     }
     if let Some(rest) = path.strip_prefix("/api/projects/") {
         return group_write(site, method, rest, body);
@@ -234,6 +245,60 @@ fn model_file(models: &Path, encoded: &str) -> Reply {
             let stl = name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("stl"));
             Reply { status: 200, content_type: if stl { "model/stl" } else { "application/octet-stream" }, body }
         }
+        Err(_) => Reply::text(404, "not found"),
+    }
+}
+
+/// What the doc route serves, by lower-case extension: markdown as text, and
+/// the images a document may show. SVG is left out on purpose: opened on its
+/// own it would run script on this service's origin.
+const DOCUMENTS: &[(&str, &str)] = &[
+    ("md", "text/markdown; charset=utf-8"),
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+];
+
+/// One document from the main clone `main_clone`, by its percent-encoded
+/// repo-relative path (#928). It **cannot be walked out of the main clone**,
+/// by the file route's rules ([`model_file`]), and each refuses with 403:
+///
+/// - after decoding, the path must be relative and every component a plain
+///   name: no `..`, no `.`, no root, no empty path, no NUL byte;
+/// - no component may start with `.`, so `.git` and every other hidden file
+///   stays unread;
+/// - it must end in one of [`DOCUMENTS`]' extensions, so sources and
+///   anything else in the clone are not served;
+/// - the file it resolves to, symlinks followed, must still be inside the
+///   main clone as resolved, and not in a hidden folder there, so a link
+///   pointing out (or into `.git`) is refused.
+///
+/// A path that passes and names nothing is 404. Nothing here writes.
+fn document(main_clone: &Path, encoded: &str) -> Reply {
+    const REFUSED: &str = "refused: the doc route serves documents inside the notebook's main clone only";
+    let Some(rel) = percent_decode(encoded) else { return Reply::text(403, REFUSED) };
+    let rel_path = Path::new(&rel);
+    let plain = !rel.is_empty()
+        && !rel.contains('\0')
+        && rel_path.components().all(|c| matches!(c, Component::Normal(n) if !n.to_string_lossy().starts_with('.')));
+    let ext = rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let Some((_, content_type)) = DOCUMENTS.iter().find(|(e, _)| *e == ext) else { return Reply::text(403, REFUSED) };
+    if !plain {
+        return Reply::text(403, REFUSED);
+    }
+    let Ok(root) = fs::canonicalize(main_clone) else { return Reply::text(404, "not found") };
+    let Ok(target) = fs::canonicalize(main_clone.join(rel_path)) else { return Reply::text(404, "not found") };
+    let Ok(inside) = target.strip_prefix(&root) else { return Reply::text(403, REFUSED) };
+    if inside.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
+        return Reply::text(403, REFUSED);
+    }
+    if !target.is_file() {
+        return Reply::text(404, "not found");
+    }
+    match fs::read(&target) {
+        Ok(body) => Reply { status: 200, content_type, body },
         Err(_) => Reply::text(404, "not found"),
     }
 }
