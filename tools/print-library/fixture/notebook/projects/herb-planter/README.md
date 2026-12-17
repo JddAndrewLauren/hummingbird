@@ -22,7 +22,7 @@ Three pots on one sill, refilled once a week, no drips on the paint. Each pot li
 
 ## Research
 
-Self-watering pots work when the wick reaches the bottom of the reservoir and the soil stays loose. A 6 mm cotton rope moves enough water for basil; rosemary wants less. PETG holds water better than PLA and does not soften on a sunny sill. Two design directions came out of the reading: a fully self-watering stack, and a plain pot that sits in a tray.
+Self-watering pots work when the wick reaches the bottom of the reservoir and the soil stays loose. A 6 mm cotton rope moves enough water for basil; rosemary wants less. PETG holds water better than PLA and does not soften on a sunny sill (see [the PETG note](../../kb/materials/petg.md)). Two design directions came out of the reading: a fully self-watering stack, and a plain pot that sits in a tray.
 
 ## Models
 

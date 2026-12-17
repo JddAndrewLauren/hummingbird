@@ -1,8 +1,10 @@
 // The hummingbird-style header (#926), after client/web's shell header: the
 // wordmark, the page title, a count, and light/dark. Inside a project
 // (#927) the title is the project's and the wordmark is a way back to the
-// front page. Search and New join it in later slices.
-import { Moon, Sun } from "lucide-react";
+// front page. Search (#928) sits on the right, where hummingbird puts it,
+// and its card hangs from the button; New joins it in a later slice.
+import { Moon, Search, Sun } from "lucide-react";
+import { SEARCH_TRIGGER_ID } from "./SearchCard";
 import type { Theme } from "./theme";
 
 export interface HeaderProps {
@@ -14,9 +16,11 @@ export interface HeaderProps {
   onHome: () => void;
   theme: Theme;
   onTheme: () => void;
+  /** Opens the search card (#928); the `/` key does the same. */
+  onSearch: () => void;
 }
 
-export function Header({ title, badge, homeHref, onHome, theme, onTheme }: HeaderProps) {
+export function Header({ title, badge, homeHref, onHome, theme, onTheme, onSearch }: HeaderProps) {
   const next = theme === "dark" ? "light" : "dark";
   return (
     <header className="hb-header">
@@ -34,6 +38,9 @@ export function Header({ title, badge, homeHref, onHome, theme, onTheme }: Heade
       </a>
       <h1 className="hb-header-title">{title}</h1>
       {badge !== null && <span className="badge">{badge}</span>}
+      <button type="button" className="iconbtn" id={SEARCH_TRIGGER_ID} onClick={onSearch} title="Search ( / )" aria-label="Search">
+        <Search size={18} aria-hidden />
+      </button>
       <button type="button" className="iconbtn" onClick={onTheme} title={`Switch to ${next}`} aria-label={`Switch to ${next}`}>
         {theme === "dark" ? <Sun size={18} aria-hidden /> : <Moon size={18} aria-hidden />}
       </button>

@@ -160,3 +160,80 @@ fn the_file_route_serves_model_files_only_and_only_reads() {
     }
     assert!(site.models.join("projects/cable-tidy/clip-large.stl").is_file());
 }
+
+#[test]
+fn the_doc_route_serves_a_note_a_write_up_and_an_image_from_the_main_clone() {
+    let page = page();
+    let (_d, site) = site(page.path());
+    let r = handle(&site, "GET", "/api/doc/kb/materials/petg.md", HOST, None);
+    assert_eq!((r.status, r.content_type), (200, "text/markdown; charset=utf-8"));
+    assert_eq!(r.body, fs::read(site.main_clone.join("kb/materials/petg.md")).unwrap());
+    let r = handle(&site, "GET", "/api/doc/projects/herb-planter/README.md", HOST, None);
+    assert_eq!(r.status, 200);
+    assert!(String::from_utf8_lossy(&r.body).contains("# Modular herb planter"));
+    // Percent-encoded, with a query.
+    let r = handle(&site, "GET", "/api/doc/kb/adhesion/first%2Dlayer.png?v=1", HOST, None);
+    assert_eq!((r.status, r.content_type), (200, "image/png"));
+    assert_eq!(handle(&site, "GET", "/api/doc/kb/materials/nope.md", HOST, None).status, 404);
+}
+
+#[test]
+fn a_document_request_that_tries_to_leave_the_notebook_clone_is_refused() {
+    let page = page();
+    let (dir, site) = site(page.path());
+    // Something worth stealing just outside the main clone, named like a document.
+    fs::write(dir.path().join("outside.md"), "# secret\n").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("outside.md"), site.main_clone.join("kb/link.md")).unwrap();
+    std::os::unix::fs::symlink(dir.path(), site.main_clone.join("kb/up")).unwrap();
+    fs::write(site.main_clone.join(".hidden.md"), "# secret\n").unwrap();
+    std::os::unix::fs::symlink(site.main_clone.join(".git/config"), site.main_clone.join("kb/config.md")).unwrap();
+    for url in [
+        "/api/doc/../outside.md",
+        "/api/doc/kb/../../outside.md",
+        "/api/doc/%2e%2e/outside.md",
+        "/api/doc/%2E%2E%2Foutside.md",
+        "/api/doc/kb/materials/..%2F..%2F..%2Foutside.md",
+        "/api/doc//etc/hosts",
+        "/api/doc/%2Fetc%2Fhosts",
+        "/api/doc/%2F",
+        "/api/doc/kb/link.md",
+        "/api/doc/kb/up/outside.md",
+        "/api/doc/",
+        "/api/doc/kb/materials/petg.md%00.png",
+        "/api/doc/.git/config",
+        "/api/doc/.git/HEAD",
+        "/api/doc/.hidden.md",
+        "/api/doc/kb/config.md",
+        // Inside, but not a document: sources and other text are not served.
+        "/api/doc/projects/herb-planter/planter.scad",
+        "/api/doc/kb/%zz.md",
+    ] {
+        let r = handle(&site, "GET", url, HOST, None);
+        assert_eq!(r.status, 403, "{url}: {}", String::from_utf8_lossy(&r.body));
+        assert!(!String::from_utf8_lossy(&r.body).contains("secret"), "{url}");
+    }
+}
+
+#[test]
+fn the_doc_route_only_reads() {
+    let page = page();
+    let (_d, site) = site(page.path());
+    for method in ["POST", "PUT", "DELETE"] {
+        let r = handle(&site, method, "/api/doc/kb/materials/petg.md", HOST, Some("http://127.0.0.1:4926"));
+        assert_eq!(r.status, 405, "{method}");
+    }
+    assert!(site.main_clone.join("kb/materials/petg.md").is_file());
+}
+
+#[test]
+fn the_scan_route_carries_the_notes() {
+    let page = page();
+    let (_d, site) = site(page.path());
+    let r = handle(&site, "GET", "/api/projects", HOST, None);
+    let json: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    let notes = json["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 3);
+    for key in ["path", "title", "group"] {
+        assert!(notes[0].get(key).is_some(), "missing `{key}` in {}", notes[0]);
+    }
+}
