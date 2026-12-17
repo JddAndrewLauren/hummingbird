@@ -2,7 +2,10 @@
 // project page. Each row opens its group and shows a live count (models
 // with files, and wanted ones, at any depth below it); a row with groups
 // under it folds and unfolds. Superseded iterations are struck through.
+// Since #932 a starred group shows the star; an archived one is left out
+// of the tree it is given unless archived things are shown, then dimmed.
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { StarMark } from "./Acts";
 import { KindIcon } from "./kinds";
 import type { Node } from "./tree";
 
@@ -24,7 +27,7 @@ export function Outline({ root, current, open, onToggle, href, onOpen }: Outline
     const here = n === current;
     return (
       <div key={key(n)} role="none">
-        <div className={`o-row ${here ? "on" : ""} ${n.group?.state === "superseded" ? "superseded" : ""}`} style={{ paddingLeft: 4 + depth * 14 }}>
+        <div className={`o-row ${here ? "on" : ""} ${n.group?.state === "superseded" ? "superseded" : ""}${n.gone && n.id ? " arch" : ""}`} style={{ paddingLeft: 4 + depth * 14 }}>
           {n.children.length > 0 ? (
             <button type="button" className="tw" aria-expanded={unfolded} aria-label={`${unfolded ? "Fold" : "Unfold"} ${n.name}`} onClick={() => onToggle(key(n))}>
               {unfolded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
@@ -44,6 +47,7 @@ export function Outline({ root, current, open, onToggle, href, onOpen }: Outline
           >
             <KindIcon kind={n.kind} size={14} />
             <span className="nm">{n.name}</span>
+            {n.id && <StarMark on={n.starred} />}
             <span className="n">{n.total || ""}</span>
           </a>
         </div>

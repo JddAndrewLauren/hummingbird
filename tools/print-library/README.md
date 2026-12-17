@@ -192,6 +192,19 @@ follows the page: the kind the level already holds most of, the next level
 down in an empty group (design, part, variation, iteration), a model where
 files already are. The open group is in the URL (`&group=<id>`).
 
+Since #932 every project, group and model can be **starred** or
+**archived**: two buttons on its card (shown on hover or focus), in the
+project's and a group's header, and in the model viewer. A starred thing
+shows a filled star beside its name, and comes first: starred projects on
+the front page in every order, starred groups and files among their
+siblings (iterations keep their order), and starred matches in search. The
+front page's **Starred** row links to every starred group and model. An
+archived thing is gone from the grid, the outline, search and every count;
+archiving a group hides everything inside it, and archiving the page being
+looked at steps out to its parent. A page with archived things shows an
+**Archived · N** chip that brings them back, dimmed, each with its
+Unarchive button. Archiving never moves or deletes a file.
+
 Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen
 (`page/src/preview.ts`).
@@ -280,6 +293,10 @@ The routes:
   `library.yaml` the page read; each answers the project scanned afresh.
   409 when the file changed on disk since (nothing is written; the page
   reloads), 422 for a request that is wrong.
+- `PATCH /api/projects/<id>/flags` (#932): `{revision, group? | model?,
+  starred?, archived?}` stars or archives the project itself, or the group
+  or model (a stem with a file in the project) named, with the same
+  answers; 404 for a group or model that is not there.
 - `GET /api/source/<path>`: a markdown document's raw text and revision
   for the reader's editor, confined like the doc route, with `editable`
   saying whether `PUT` takes it; `PUT` writes its whole text (#931).
@@ -304,7 +321,7 @@ writes it. Version 1:
 
 ```yaml
 version: 1                # required; another version is not read
-starred: false            # the project's own flags (used by a later slice)
+starred: false            # the project's own flags (#932)
 archived: false
 groups:                   # array order is display order
   - id: g4k7q2x           # generated, stable, never changed: a rename keeps it
@@ -347,6 +364,12 @@ wanted:                   # models with no file yet
   write goes to a temporary file beside it and is renamed over it, so it
   is whole or absent. Comments in a hand-edited file do not survive a write
   from the page.
+- **Star and archive** (#932). The project, each group and each model entry
+  carry `starred` and `archived`. Flagging a model with no entry writes one
+  at the top level; an entry left carrying nothing is dropped. Counts are of
+  live things: an archived model, or one inside an archived group, is not
+  counted, though an archived group still counts what it holds. The scan
+  returns archived things, marked.
 - **Models are never moved on disk.** A group is a view over the files.
 
 ## Demo: the fixture library
