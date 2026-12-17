@@ -4,13 +4,19 @@
 //! Two jobs: gather ([`gather`]) copies model files from the notebook's
 //! checkouts into the synced model folder; serve ([`server`]) answers the
 //! page on loopback with the scan ([`scan`]) of every project. [`fixture`]
-//! builds the invented library the tests and the demo rig run on. Nothing
-//! here ever calls hummingbird's authority.
+//! builds the invented library the tests and the demo rig run on. Since
+//! #931 the page also writes: [`edit`] changes one field of a write-up,
+//! [`new_project`] starts a project from the notebook's template, and every
+//! write goes through [`files`]' safe-write rule. Nothing here ever calls
+//! hummingbird's authority.
 
 pub mod config;
+pub mod edit;
+pub mod files;
 pub mod fixture;
 pub mod gather;
 pub mod models;
+pub mod new_project;
 pub mod scan;
 pub mod server;
 pub mod writeup;

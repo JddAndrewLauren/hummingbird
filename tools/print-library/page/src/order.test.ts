@@ -5,6 +5,7 @@ import { sortProjects, statusRank, weight } from "./order";
 const p = (id: string, over: Partial<Project> = {}): Project => ({
   id,
   path: `projects/${id}`,
+  revision: "r0",
   title: id,
   status: null,
   tags: [],

@@ -1,5 +1,5 @@
 //! The loopback server: the scan route, the file route, the doc route and
-//! the built page (#926, #927, #928).
+//! the built page (#926, #927, #928), and the write-up writes (#931).
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -8,10 +8,12 @@
 //!   (`127.0.0.1`, `localhost`, `[::1]`) with the port it is serving on, so a
 //!   page on another origin cannot reach it through DNS rebinding;
 //! - it refuses (403) any request that could write (anything but `GET`,
-//!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's. No route
-//!   writes yet; the rule is in place for the slices that add them.
+//!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
-//! It holds no hummingbird token and never calls the authority.
+//! It writes only markdown in the main clone (#931): a write-up's fields, a
+//! write-up's or a note's whole text, and a new project's write-up. Every
+//! write obeys the safe-write rule (`crate::files`). It holds no
+//! hummingbird token and never calls the authority.
 //!
 //! Routes:
 //!
@@ -25,6 +27,26 @@
 //!   raw text, or an image a document shows. Read-only and confined to the
 //!   main clone the way the file route is to the synced folder, see
 //!   [`document`].
+//! - `GET /api/source/<path>`: a markdown document's raw text for editing
+//!   (#931), as `{"path", "text", "revision", "editable"}`, confined like
+//!   the doc route. `editable` is whether `PUT` takes it: a write-up
+//!   (`projects/<id>/README.md`) or a note (under `kb/` or `resources/`).
+//! - `PUT /api/source/<path>` `{revision, text}`: replaces an editable
+//!   document's whole text; answers `{"text", "revision"}`.
+//! - `PATCH /api/writeup/<id>` `{revision, field, value}`: one field of a
+//!   project's write-up (`crate::edit`): `field` is `title`, `status`,
+//!   `description` or `next_step` with a string `value`, or `tags` with a list.
+//!   Answers `{"text", "revision"}`; 422 when the edit is refused.
+//! - `POST /api/projects` `{title, date}`: a new project from the notebook's
+//!   template (`crate::new_project`), `date` being the page's today. Answers
+//!   201 `{"id", "path"}`; 422 for a bad request or no usable template.
+//!
+//!   Each write's `revision` is what the page last read (the scan's
+//!   `revision` for a write-up, the source route's for a document). When
+//!   the file changed on disk since, the write is refused with 409 and
+//!   nothing is written; the answer is `{"error", "text", "revision"}`, the
+//!   file as it is now, so the page can show it. 413 for a body over
+//!   [`MAX_BODY`].
 //! - anything else under `/api/`: 404.
 //! - every other `GET`: a file from the built page (`page/dist`), `/` being
 //!   `index.html`. 503 when the page has not been built.
@@ -36,6 +58,12 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::edit::{self, Field};
+use crate::files::{self, WriteError};
+use crate::new_project::{self, NewError};
 use crate::scan;
 
 /// What the server serves.
@@ -47,6 +75,9 @@ pub struct Site {
     pub page: PathBuf,
     /// The port it listens on, which a request's `Host` must name.
     pub port: u16,
+    /// The notebook's project template, repo-relative (#931); `None` and
+    /// New refuses.
+    pub template: Option<String>,
 }
 
 /// The default page folder: `page/dist` beside the service crate, which is
@@ -67,7 +98,14 @@ impl Reply {
     fn text(status: u16, body: &str) -> Reply {
         Reply { status, content_type: "text/plain; charset=utf-8", body: body.as_bytes().to_vec() }
     }
+
+    fn json(status: u16, value: serde_json::Value) -> Reply {
+        Reply { status, content_type: "application/json", body: value.to_string().into_bytes() }
+    }
 }
+
+/// The largest request body a write route reads: a whole document's text.
+pub const MAX_BODY: usize = 1024 * 1024;
 
 /// Whether `host` (a `Host` header) is a loopback name with `port`.
 pub fn is_loopback_host(host: &str, port: u16) -> bool {
@@ -75,8 +113,14 @@ pub fn is_loopback_host(host: &str, port: u16) -> bool {
     p.parse::<u16>() == Ok(port) && matches!(name.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "[::1]")
 }
 
-/// Answers one request. `host` and `origin` are the headers, if sent.
+/// Answers one request with no body. `host` and `origin` are the headers,
+/// if sent.
 pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: Option<&str>) -> Reply {
+    handle_with_body(site, method, url, host, origin, b"")
+}
+
+/// Answers one request, `body` being what it sent (the write routes read it).
+pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>, origin: Option<&str>, body: &[u8]) -> Reply {
     let Some(host) = host.filter(|h| is_loopback_host(h, site.port)) else {
         return Reply::text(421, "refused: this service answers only on loopback");
     };
@@ -86,6 +130,25 @@ pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: 
     }
 
     let path = url.split(['?', '#']).next().unwrap_or("/");
+    if !reads && body.len() > MAX_BODY {
+        return Reply::text(413, "the request body is too large");
+    }
+    if path == "/api/projects" && method == "POST" {
+        return new_project(site, body);
+    }
+    if let Some(rel) = path.strip_prefix("/api/source/") {
+        return match method {
+            "GET" | "HEAD" => source(&site.main_clone, rel),
+            "PUT" => put_source(&site.main_clone, rel, body),
+            _ => Reply::text(405, "method not allowed"),
+        };
+    }
+    if let Some(id) = path.strip_prefix("/api/writeup/") {
+        if method != "PATCH" {
+            return Reply::text(405, "method not allowed");
+        }
+        return patch_writeup(&site.main_clone, id, body);
+    }
     if path == "/api/projects" {
         if method != "GET" && method != "HEAD" {
             return Reply::text(405, "method not allowed");
@@ -117,6 +180,152 @@ pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: 
         return Reply::text(405, "method not allowed");
     }
     static_file(&site.page, path)
+}
+
+/// The request bodies of the write routes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PutSource {
+    revision: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PatchWriteup {
+    revision: String,
+    field: String,
+    value: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewProject {
+    title: String,
+    date: String,
+}
+
+fn body_of<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
+    serde_json::from_slice(body).map_err(|e| Reply::text(422, &format!("the request body is wrong: {e}")))
+}
+
+/// A refused or failed write, as the page reads it.
+fn write_error(e: WriteError) -> Reply {
+    let message = e.to_string();
+    match e {
+        WriteError::Stale { text, revision } => Reply::json(409, json!({ "error": message, "text": text, "revision": revision })),
+        WriteError::Unreadable(_) | WriteError::Exists => Reply::text(409, &message),
+        WriteError::Io(_) => Reply::text(500, &message),
+    }
+}
+
+/// Whether the source route's `PUT` takes `rel`: a project's write-up or a
+/// note, nothing else in the main clone.
+pub fn is_editable(rel: &str) -> bool {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let writeup = parts.len() == 3 && parts[0] == scan::PROJECTS_DIR && parts[2] == "README.md";
+    let note = parts.len() >= 2 && scan::NOTES_DIRS.contains(&parts[0]);
+    (writeup || note) && rel.to_ascii_lowercase().ends_with(".md")
+}
+
+/// A markdown document's path, decoded and confined to the main clone by
+/// the doc route's rules ([`document`]): the path on disk and the decoded
+/// repo-relative path.
+fn markdown_path(main_clone: &Path, encoded: &str) -> Result<(PathBuf, String), Reply> {
+    const REFUSED: &str = "refused: the source route serves markdown inside the notebook's main clone only";
+    let rel = percent_decode(encoded).ok_or_else(|| Reply::text(403, REFUSED))?;
+    if !rel.to_ascii_lowercase().ends_with(".md") {
+        return Err(Reply::text(403, REFUSED));
+    }
+    // The doc route's checks, reused: a 200 there is a readable document here.
+    let probe = document(main_clone, encoded);
+    if probe.status != 200 {
+        return Err(probe);
+    }
+    Ok((main_clone.join(&rel), rel))
+}
+
+fn source(main_clone: &Path, encoded: &str) -> Reply {
+    let (path, rel) = match markdown_path(main_clone, encoded) {
+        Ok(found) => found,
+        Err(reply) => return reply,
+    };
+    match files::read(&path) {
+        Ok(t) => Reply::json(200, json!({ "path": rel, "text": t.text, "revision": t.revision, "editable": is_editable(&rel) })),
+        Err(e) => Reply::text(404, &e.to_string()),
+    }
+}
+
+fn put_source(main_clone: &Path, encoded: &str, body: &[u8]) -> Reply {
+    let (path, rel) = match markdown_path(main_clone, encoded) {
+        Ok(found) => found,
+        Err(reply) => return reply,
+    };
+    if !is_editable(&rel) {
+        return Reply::text(403, "refused: only a project's write-up or a note can be edited here");
+    }
+    let put: PutSource = match body_of(body) {
+        Ok(p) => p,
+        Err(reply) => return reply,
+    };
+    match files::replace::<WriteError>(&path, &put.revision, |_| Ok(put.text)) {
+        Ok(t) => Reply::json(200, json!({ "text": t.text, "revision": t.revision })),
+        Err(e) => write_error(e),
+    }
+}
+
+/// Why a field edit did not happen.
+enum FieldError {
+    Write(WriteError),
+    Edit(edit::EditError),
+}
+
+impl From<WriteError> for FieldError {
+    fn from(e: WriteError) -> Self {
+        FieldError::Write(e)
+    }
+}
+
+fn patch_writeup(main_clone: &Path, encoded_id: &str, body: &[u8]) -> Reply {
+    let id = percent_decode(encoded_id).unwrap_or_default();
+    let plain = !id.is_empty() && !id.starts_with('.') && !id.contains(['/', '\\', '\0']);
+    let path = main_clone.join(scan::PROJECTS_DIR).join(&id).join("README.md");
+    if !plain || !path.is_file() {
+        return Reply::text(404, "no such project");
+    }
+    let patch: PatchWriteup = match body_of(body) {
+        Ok(p) => p,
+        Err(reply) => return reply,
+    };
+    let text = |v: &serde_json::Value| v.as_str().map(str::to_string);
+    let field = match (patch.field.as_str(), &patch.value) {
+        ("title", v) => text(v).map(Field::Title),
+        ("status", v) => text(v).map(Field::Status),
+        ("description", v) => text(v).map(Field::Description),
+        ("next_step", v) => text(v).map(Field::NextStep),
+        ("tags", serde_json::Value::Array(list)) => list.iter().map(text).collect::<Option<Vec<_>>>().map(Field::Tags),
+        _ => None,
+    };
+    let Some(field) = field else {
+        return Reply::text(422, "the request body is wrong: `field` is title, status, description or next_step with a text `value`, or tags with a list");
+    };
+    match files::replace(&path, &patch.revision, |now| edit::apply(now, &field).map_err(FieldError::Edit)) {
+        Ok(t) => Reply::json(200, json!({ "text": t.text, "revision": t.revision })),
+        Err(FieldError::Write(e)) => write_error(e),
+        Err(FieldError::Edit(e)) => Reply::text(422, &format!("{e}; nothing was written")),
+    }
+}
+
+fn new_project(site: &Site, body: &[u8]) -> Reply {
+    let new: NewProject = match body_of(body) {
+        Ok(n) => n,
+        Err(reply) => return reply,
+    };
+    match new_project::create(&site.main_clone, &site.models, site.template.as_deref(), &new.title, &new.date) {
+        Ok(id) => Reply::json(201, json!({ "path": format!("{}/{id}", scan::PROJECTS_DIR), "id": id })),
+        Err(NewError::Write(e)) => write_error(e),
+        Err(e) => Reply::text(422, &e.to_string()),
+    }
 }
 
 /// One model file from the synced folder `models`, by its percent-encoded
@@ -267,7 +476,9 @@ fn content_type(path: &Path) -> &'static str {
 pub fn serve(site: Site) -> io::Result<()> {
     let server = tiny_http::Server::http(("127.0.0.1", site.port)).map_err(io::Error::other)?;
     println!("print-library: serving http://127.0.0.1:{}/", site.port);
-    for request in server.incoming_requests() {
+    // One request at a time: a write's read, check and rename are never
+    // interleaved with another's.
+    for mut request in server.incoming_requests() {
         let header = |name: &'static str| {
             request
                 .headers()
@@ -277,7 +488,11 @@ pub fn serve(site: Site) -> io::Result<()> {
         };
         let (host, origin) = (header("Host"), header("Origin"));
         let method = request.method().as_str().to_string();
-        let reply = handle(&site, &method, request.url(), host.as_deref(), origin.as_deref());
+        let mut body = Vec::new();
+        // Read one byte past the limit, so an oversized body is refused (413), not cut.
+        let _ = io::Read::read_to_end(&mut io::Read::take(request.as_reader(), MAX_BODY as u64 + 1), &mut body);
+        let url = request.url().to_string();
+        let reply = handle_with_body(&site, &method, &url, host.as_deref(), origin.as_deref(), &body);
         let head = |k: &str, v: &str| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).expect("static header");
         let body = if method == "HEAD" { Vec::new() } else { reply.body };
         let response = tiny_http::Response::from_data(body)

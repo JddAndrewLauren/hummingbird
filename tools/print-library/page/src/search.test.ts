@@ -10,6 +10,7 @@ const model = (path: string): Model => {
 const project = (id: string, title: string, more: Partial<Project> = {}): Project => ({
   id,
   path: `projects/${id}`,
+  revision: "r0",
   title,
   status: null,
   tags: [],

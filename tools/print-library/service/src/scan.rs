@@ -39,6 +39,9 @@
 //! in it or under `resources/`. Sorted by path. Search finds them by name;
 //! the reader opens them through the doc route (`crate::server`).
 //!
+//! **revision** (#931) is the write-up's [`crate::files::revision`], which
+//! a field edit names (`crate::server`'s write-up route).
+//!
 //! **changed** is the newest of the project's last commit in the main clone
 //! (`git log -1 -- projects/<id>`) and the newest modification time of its
 //! model files in the synced folder, in Unix seconds; `None` when neither
@@ -91,6 +94,9 @@ pub struct Project {
     pub changed: Option<i64>,
     /// The write-up's `## Next step` text; empty when there is none.
     pub next_step: String,
+    /// The revision of the write-up's bytes (`crate::files::revision`): what
+    /// an edit names, so one made against an older read is refused (#931).
+    pub revision: String,
     /// The project's models in the synced folder, sorted by path.
     pub models: Vec<Model>,
     /// The project's source files in the main clone, sorted by path.
@@ -233,7 +239,9 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
     let mut out = Vec::new();
     for id in ids {
         let folder = root.join(&id);
-        let Ok(text) = fs::read_to_string(folder.join("README.md")) else { continue };
+        let Ok(bytes) = fs::read(folder.join("README.md")) else { continue };
+        let revision = crate::files::revision(&bytes);
+        let Ok(text) = String::from_utf8(bytes) else { continue };
         let w = writeup::parse(&text);
         let path = format!("{PROJECTS_DIR}/{id}");
 
@@ -269,6 +277,7 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
             counts: Counts { models: model_list.len(), sources: sources.len(), log: w.log_entries, links: w.links },
             changed: last_commit(main_clone, &path).max(newest_model),
             next_step: w.next_step,
+            revision,
             models: model_list,
             sources,
             id,

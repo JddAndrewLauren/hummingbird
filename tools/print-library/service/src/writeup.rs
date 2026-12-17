@@ -66,7 +66,8 @@ pub struct Writeup {
 
 /// Reads a write-up's text. Never fails.
 pub fn parse(text: &str) -> Writeup {
-    let text = text.replace("\r\n", "\n");
+    // A byte-order mark is not part of the text (#931: the editor keeps it).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n");
     let (front_matter, fields, body) = split_front_matter(&text);
     let mut status = None;
     let mut tags = Vec::new();

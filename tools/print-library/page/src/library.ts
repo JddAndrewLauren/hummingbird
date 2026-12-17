@@ -62,6 +62,8 @@ export interface Project {
   changed: number | null;
   /** The write-up's `## Next step` text; empty when there is none. */
   next_step: string;
+  /** The revision of the write-up's bytes: what an edit names (#931). */
+  revision: string;
   models: Model[];
   sources: Source[];
 }

@@ -8,6 +8,12 @@
 // document opens over the page (`&doc=`), and closing it goes back.
 // Search (#928) opens from the header's button or the `/` key, and what it
 // picks is opened the same ways the page's own links open things.
+// Since #931 the page writes: a project's write-up fields are edited on its
+// page, the reader's Edit writes a document's markdown, and New on the
+// front page starts a project. After each write the library is read again,
+// so the header, the breadcrumbs and the cards all show it; a refused write
+// reads it again too and says so above the page.
+import { X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { count } from "./format";
 import { Header } from "./Header";
@@ -21,6 +27,8 @@ import { parseRoute, routeHref, type Route } from "./route";
 import { Shelf } from "./Shelf";
 import { applyTheme, initialTheme, type Theme } from "./theme";
 import { Viewer } from "./Viewer";
+import { NewProjectCard } from "./NewProjectCard";
+import { createProject, editField, WriteRefused, type WriteupEdit } from "./writes";
 
 function orderFromUrl(): Order {
   const v = new URLSearchParams(location.search).get("order");
@@ -45,10 +53,14 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [route, setRoute] = useState<Route>(() => parseRoute(location.search));
   const [searching, setSearching] = useState(false);
+  const [creating, setCreating] = useState(false);
+  /** What the last write came to, when it is worth saying (#931). */
+  const [notice, setNotice] = useState<string | null>(null);
 
+  const reload = useCallback(() => fetchLibrary().then(setLibrary, (e: Error) => setError(e.message)), []);
   useEffect(() => {
-    fetchLibrary().then(setLibrary, (e: Error) => setError(e.message));
-  }, []);
+    reload();
+  }, [reload]);
   useEffect(() => applyTheme(theme, false), [theme]);
   useEffect(() => {
     const pop = () => setRoute(parseRoute(location.search));
@@ -109,6 +121,28 @@ export function App() {
     [route.project, route.doc, go],
   );
 
+  const editWriteup = (p: Project) => (edit: WriteupEdit) =>
+    editField(p, edit).then(
+      () => {
+        setNotice(null);
+        return reload();
+      },
+      (e: Error) => {
+        if (e instanceof WriteRefused && e.stale) {
+          setNotice("Not saved — the write-up changed on disk since it was read, so nothing was written. The page now shows it as it is on disk.");
+          reload();
+        } else setNotice(`Not saved — ${e.message}`);
+        throw e;
+      },
+    );
+  const create = (title: string) =>
+    createProject(title).then(async ({ id }) => {
+      await reload();
+      setCreating(false);
+      setNotice(null);
+      go({ project: id, model: null });
+    });
+
   const pick = (hit: Hit) => {
     setSearching(false);
     if (hit.kind === "project") go({ project: hit.target, model: null });
@@ -159,8 +193,17 @@ export function App() {
         theme={theme}
         onTheme={toggleTheme}
         onSearch={() => setSearching(true)}
+        onNew={library && !route.project ? () => setCreating(true) : undefined}
       />
       <main className="main">
+        {notice && (
+          <div className="notice error" role="alert" data-notice>
+            <p>{notice}</p>
+            <button type="button" className="iconbtn sm" onClick={() => setNotice(null)} title="Dismiss" aria-label="Dismiss">
+              <X size={16} aria-hidden />
+            </button>
+          </div>
+        )}
         {error ? (
           <p className="empty">Could not read the notebook — {error}.</p>
         ) : library === null ? (
@@ -187,6 +230,7 @@ export function App() {
             onModel={openModel}
             readHref={docHref(`${project.path}/README.md`)}
             onRead={() => openDoc(`${project.path}/README.md`)}
+            onEdit={editWriteup(project)}
           />
         ) : (
           <Shelf
@@ -203,7 +247,8 @@ export function App() {
         )}
       </main>
       {found && <Viewer model={found.model} project={found.project} now={Date.now()} onClose={closeModel} />}
-      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} />}
+      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} onWritten={reload} />}
+      {creating && <NewProjectCard onCreate={create} onClose={() => setCreating(false)} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>
   );

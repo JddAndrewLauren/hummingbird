@@ -99,7 +99,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "serve" => {
             let config = load(flags.config)?;
             let port = flags.port.or(config.port).unwrap_or(DEFAULT_PORT);
-            serve(Site { main_clone: config.main_clone, models: config.models, page, port })
+            serve(Site { main_clone: config.main_clone, models: config.models, page, port, template: config.project_template })
         }
         _ => {
             // Kept, not cleaned up: the server runs until the process is
@@ -113,7 +113,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let built = fixture::build(&fixture::shipped(), &dir).map_err(|e| e.to_string())?;
             println!("print-library: demo library built in {}", dir.display());
             let port = flags.port.unwrap_or(DEMO_PORT);
-            serve(Site { main_clone: built.main_clone, models: built.models, page, port })
+            serve(Site { main_clone: built.main_clone, models: built.models, page, port, template: built.project_template })
         }
     }
 }
