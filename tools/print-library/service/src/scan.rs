@@ -39,6 +39,12 @@
 //! in it or under `resources/`. Sorted by path. Search finds them by name;
 //! the reader opens them through the doc route (`crate::server`).
 //!
+//! **tree** (#929): the project's `library.yaml`, as `crate::groups`
+//! reads it: its groups, wanted models and missing entries, and the
+//! revision a write must name. Each model's **group** is the group its entry
+//! places it in, `null` at the top level (and always for a loose folder's
+//! models). Search indexes groups from here.
+//!
 //! **changed** is the newest of the project's last commit in the main clone
 //! (`git log -1 -- projects/<id>`) and the newest modification time of its
 //! model files in the synced folder, in Unix seconds; `None` when neither
@@ -55,6 +61,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
+use crate::groups::{self, Tree};
 use crate::models::is_model;
 use crate::writeup::{self, FrontMatter};
 
@@ -95,6 +102,8 @@ pub struct Project {
     pub models: Vec<Model>,
     /// The project's source files in the main clone, sorted by path.
     pub sources: Vec<Source>,
+    /// Its `library.yaml`: groups, wanted models, missing entries (#929).
+    pub tree: Tree,
 }
 
 /// One model: a stem and the files that share it.
@@ -110,6 +119,8 @@ pub struct Model {
     pub formats: Vec<ModelFile>,
     /// The repo-relative path of its STL, the one format the page draws.
     pub preview: Option<String>,
+    /// The group its `library.yaml` entry places it in; `None` is the top level.
+    pub group: Option<String>,
 }
 
 /// One file of a model, in the synced model folder.
@@ -232,8 +243,28 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
 
     let mut out = Vec::new();
     for id in ids {
-        let folder = root.join(&id);
-        let Ok(text) = fs::read_to_string(folder.join("README.md")) else { continue };
+        if let Some(project) = project(main_clone, models, &id)? {
+            out.push(project);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `id` can name a project folder: one plain, visible name.
+pub fn is_project_id(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('.') && !id.contains(['/', '\\', '\0'])
+}
+
+/// Scans one project; `None` when `id` names no project (see the module
+/// header). An unreadable `library.yaml` is an error, not a missing tree.
+pub fn project(main_clone: &Path, models: &Path, id: &str) -> io::Result<Option<Project>> {
+    if !is_project_id(id) {
+        return Ok(None);
+    }
+    let id = id.to_string();
+    {
+        let folder = main_clone.join(PROJECTS_DIR).join(&id);
+        let Ok(text) = fs::read_to_string(folder.join("README.md")) else { return Ok(None) };
         let w = writeup::parse(&text);
         let path = format!("{PROJECTS_DIR}/{id}");
 
@@ -247,7 +278,12 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
                 newest_model = newest_model.max(mtime(file));
             }
         });
-        let model_list = group(files);
+        let mut model_list = group(files);
+        let stems = model_list.iter().map(|m| m.path.clone()).collect();
+        let (tree, placed) = groups::view(&groups::read(&folder)?, &stems);
+        for m in &mut model_list {
+            m.group = placed.get(&m.path).cloned();
+        }
         let mut sources = Vec::new();
         walk(&folder, &mut |file, name| {
             if has_extension(name, SOURCE_EXTENSIONS) {
@@ -258,7 +294,7 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
         });
         sources.sort_by(|a, b| a.path.cmp(&b.path));
 
-        out.push(Project {
+        Ok(Some(Project {
             title: w.title.clone().unwrap_or_else(|| id.clone()),
             status: w.status,
             tags: w.tags,
@@ -271,11 +307,11 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
             next_step: w.next_step,
             models: model_list,
             sources,
+            tree,
             id,
             path,
-        });
+        }))
     }
-    Ok(out)
 }
 
 /// Groups model files (repo-relative path, path on disk) into models by
@@ -301,7 +337,7 @@ fn group(files: Vec<(String, std::path::PathBuf)>) -> Vec<Model> {
                 Some((f, n)) => (f.to_string(), n.to_string()),
                 None => (String::new(), path.clone()),
             };
-            Model { path, name, folder, formats, preview }
+            Model { path, name, folder, formats, preview, group: None }
         })
         .collect()
 }

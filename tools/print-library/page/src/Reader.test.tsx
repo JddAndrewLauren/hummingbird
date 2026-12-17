@@ -58,7 +58,7 @@ describe("the search card's rows", () => {
   const rows = (query: string, hits: Parameters<typeof SearchResults>[0]["hits"]) =>
     renderToStaticMarkup(<SearchResults query={query} hits={hits} onPick={() => {}} />);
   it("asks for a name before anything is typed", () => {
-    expect(rows("", [])).toContain("Projects, models and notes, by name.");
+    expect(rows("", [])).toContain("Projects, groups, models and notes, by name.");
   });
   it("says when nothing matches", () => {
     expect(rows("zzz", [])).toContain("Nothing matches.");

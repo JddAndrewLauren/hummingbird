@@ -5,7 +5,7 @@ import { isSearchHotkey, searchLibrary } from "./search";
 
 const model = (path: string): Model => {
   const i = path.lastIndexOf("/");
-  return { path, name: path.slice(i + 1), folder: path.slice(0, i), formats: [], preview: null };
+  return { path, name: path.slice(i + 1), folder: path.slice(0, i), formats: [], preview: null, group: null };
 };
 const project = (id: string, title: string, more: Partial<Project> = {}): Project => ({
   id,
@@ -22,6 +22,7 @@ const project = (id: string, title: string, more: Partial<Project> = {}): Projec
   next_step: "",
   models: [],
   sources: [],
+  tree: { revision: "absent", error: null, groups: [], wanted: [], missing: [] },
   ...more,
 });
 
@@ -74,6 +75,30 @@ describe("searchLibrary", () => {
   });
   it("does not search inside a document's text", () => {
     expect(searchLibrary(library, "nozzle")).toEqual([]);
+  });
+});
+
+describe("searchLibrary, groups (#929)", () => {
+  const g = (id: string, name: string, kind: string, parent: string | null) => ({ id, name, kind, parent, note: null, state: null, status: null });
+  const withGroups: Library = {
+    ...library,
+    projects: library.projects.map((p) =>
+      p.id === "herb-planter"
+        ? { ...p, tree: { ...p.tree, groups: [g("sw", "Self-watering", "design", null), g("pot", "Pot", "part", "sw"), g("v90", "90 mm basil", "variation", "pot")] } }
+        : p,
+    ),
+  };
+  it("finds a group by name, with its project and the groups above it", () => {
+    const hits = searchLibrary(withGroups, "basil");
+    expect(hits).toEqual([{ kind: "group", title: "90 mm basil", where: "Modular herb planter › Self-watering › Pot", target: "v90", project: "herb-planter", groupKind: "variation" }]);
+  });
+  it("lists groups after projects and before models", () => {
+    const lib = { ...withGroups, projects: withGroups.projects.map((p) => ({ ...p, title: p.id === "herb-planter" ? "Pot planter" : p.title })) };
+    expect(searchLibrary(lib, "pot").map((h) => h.kind)).toEqual(["project", "group", "model"]);
+  });
+  it("does not loop on a group whose parents loop", () => {
+    const looped: Library = { ...library, projects: [{ ...library.projects[0], tree: { ...library.projects[0].tree, groups: [g("a", "Alpha", "group", "b"), g("b", "Beta", "group", "a")] } }] };
+    expect(searchLibrary(looped, "alpha")[0].where.split(" › ").length).toBeLessThanOrEqual(3);
   });
 });
 

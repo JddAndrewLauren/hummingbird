@@ -8,9 +8,17 @@
 // document opens over the page (`&doc=`), and closing it goes back.
 // Search (#928) opens from the header's button or the `/` key, and what it
 // picks is opened the same ways the page's own links open things.
-import { useCallback, useEffect, useState } from "react";
+// Since #929 a group inside the project is in the URL too (`&group=`), and
+// the page writes: New (the header's button, or `c`) and the group's
+// in-place edits go through `api.ts`, and each answers the project afresh,
+// which replaces the old one here, so the outline, breadcrumbs and cards
+// redraw without a reload. A write refused because the file changed on
+// disk reloads the library and says so.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createGroup, createWanted, updateGroup, WriteRefused, type GroupPatch, type Written } from "./api";
 import { count } from "./format";
 import { Header } from "./Header";
+import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
 import { Reader } from "./Reader";
 import { SearchCard } from "./SearchCard";
@@ -20,6 +28,7 @@ import { ProjectPage } from "./ProjectPage";
 import { parseRoute, routeHref, type Route } from "./route";
 import { Shelf } from "./Shelf";
 import { applyTheme, initialTheme, type Theme } from "./theme";
+import { buildTree, nodeFor } from "./tree";
 import { Viewer } from "./Viewer";
 
 function orderFromUrl(): Order {
@@ -45,6 +54,8 @@ export function App() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [route, setRoute] = useState<Route>(() => parseRoute(location.search));
   const [searching, setSearching] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     fetchLibrary().then(setLibrary, (e: Error) => setError(e.message));
@@ -84,6 +95,8 @@ export function App() {
     [href],
   );
   const home = useCallback(() => go({ project: null, model: null }), [go]);
+  const openGroup = useCallback((group: string | null) => go({ project: route.project, group, model: null }), [go, route.project]);
+  useEffect(() => setNotice(null), [route.project, route.group]);
   const closeModel = useCallback(() => {
     if (history.state === PUSHED) history.back();
     else {
@@ -103,15 +116,16 @@ export function App() {
       setRoute(to);
     }
   }, [route, href]);
-  const docHref = useCallback((path: string) => href({ project: route.project, model: null, doc: path }), [route.project, href]);
+  const docHref = useCallback((path: string) => href({ project: route.project, group: route.group, model: null, doc: path }), [route.project, route.group, href]);
   const openDoc = useCallback(
-    (path: string) => go({ project: route.project, model: null, doc: path }, docEntry(route.doc ? docDepth() + 1 : 1)),
-    [route.project, route.doc, go],
+    (path: string) => go({ project: route.project, group: route.group, model: null, doc: path }, docEntry(route.doc ? docDepth() + 1 : 1)),
+    [route.project, route.group, route.doc, go],
   );
 
   const pick = (hit: Hit) => {
     setSearching(false);
     if (hit.kind === "project") go({ project: hit.target, model: null });
+    else if (hit.kind === "group") go({ project: hit.project, group: hit.target, model: null });
     else if (hit.kind === "model") {
       // The model's project goes beneath its viewer, so closing it lands there.
       if (hit.project !== route.project) go({ project: hit.project, model: null });
@@ -133,9 +147,47 @@ export function App() {
   };
 
   const project: Project | null = (library && route.project && library.projects.find((p) => p.id === route.project)) || null;
+
+  /** Runs a write; swaps the answer in, or reloads after a refusal. */
+  const write = async (run: () => Promise<Written>): Promise<Written> => {
+    try {
+      const done = await run();
+      setLibrary((lib) => lib && { ...lib, projects: lib.projects.map((p) => (p.id === done.project.id ? done.project : p)) });
+      setNotice(null);
+      return done;
+    } catch (e) {
+      const stale = e instanceof WriteRefused && e.stale;
+      setNotice(stale ? `Not saved — ${(e as Error).message}. Reloaded what is on disk.` : `Not saved — ${(e as Error).message}.`);
+      if (stale) fetchLibrary().then(setLibrary, () => {});
+      throw e;
+    }
+  };
+  const editGroup = async (id: string, patch: GroupPatch) => {
+    if (project) await write(() => updateGroup(project, id, patch));
+  };
+  const add = async (r: NewRequest) => {
+    if (!project) return;
+    await write(() => (r.what === "group" ? createGroup(project, { name: r.name, kind: r.kind, parent: r.parent }) : createWanted(project, { name: r.name, source: r.source, group: r.group })));
+    setAdding(false);
+    const dest = r.what === "group" ? r.parent : r.group;
+    if (dest !== (route.group ?? null)) openGroup(dest);
+  };
+  const tree = useMemo(() => (project ? buildTree(project) : null), [project]);
+
+  // `c` opens New inside a project, unless something is being typed.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "c" || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || !project || route.model || route.doc || searching) return;
+      if (isEditable(e.target)) return;
+      e.preventDefault();
+      setAdding(true);
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [project, route.model, route.doc, searching]);
   const found = library && route.model ? findModel(library, route.model) : null;
-  const openModel = (m: Model) => go({ project: route.project, model: m.path });
-  const modelHref = (m: Model) => href({ project: route.project, model: m.path });
+  const openModel = (m: Model) => go({ project: route.project, group: route.group, model: m.path });
+  const modelHref = (m: Model) => href({ project: route.project, group: route.group, model: m.path });
   const homeHref = href({ project: null, model: null });
   const docTitle = (path: string) =>
     library?.notes.find((n) => n.path === path)?.title ?? library?.projects.find((p) => `${p.path}/README.md` === path)?.title ?? path;
@@ -159,6 +211,7 @@ export function App() {
         theme={theme}
         onTheme={toggleTheme}
         onSearch={() => setSearching(true)}
+        onNew={project ? () => setAdding(true) : undefined}
       />
       <main className="main">
         {error ? (
@@ -185,6 +238,11 @@ export function App() {
             onHome={home}
             modelHref={modelHref}
             onModel={openModel}
+            group={route.group}
+            groupHref={(group) => href({ project: project.id, group, model: null })}
+            onGroup={openGroup}
+            onEdit={project.tree.error ? undefined : editGroup}
+            notice={notice}
             readHref={docHref(`${project.path}/README.md`)}
             onRead={() => openDoc(`${project.path}/README.md`)}
           />
@@ -202,6 +260,7 @@ export function App() {
           />
         )}
       </main>
+      {adding && project && tree && !project.tree.error && <NewCard root={tree.root} at={nodeFor(tree, route.group)} onAdd={add} onClose={() => setAdding(false)} />}
       {found && <Viewer model={found.model} project={found.project} now={Date.now()} onClose={closeModel} />}
       {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
