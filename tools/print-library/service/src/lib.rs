@@ -4,7 +4,8 @@
 //! Two jobs: gather ([`gather`]) copies model files from the notebook's
 //! checkouts into the synced model folder; serve ([`server`]) answers the
 //! page on loopback with the scan ([`scan`]) of every project, and writes
-//! each project's `library.yaml` through [`groups`] (#929). [`fixture`]
+//! each project's `library.yaml` through [`groups`] (#929) and the print
+//! queue through [`queue`] (#933). [`fixture`]
 //! builds the invented library the tests and the demo rig run on. Nothing
 //! here ever calls hummingbird's authority.
 
@@ -13,6 +14,7 @@ pub mod fixture;
 pub mod gather;
 pub mod groups;
 pub mod models;
+pub mod queue;
 pub mod scan;
 pub mod server;
 pub mod writeup;
