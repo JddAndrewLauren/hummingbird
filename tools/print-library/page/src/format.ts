@@ -17,3 +17,21 @@ export function ago(changed: number | null, now: number): string {
   if (days < 730) return `${Math.floor(days / 30)}mo ago`;
   return `${Math.floor(days / 365)}y ago`;
 }
+
+/** A file size: `812 B`, `1.4 KB`, `12 MB`. */
+export function bytes(n: number): string {
+  if (n < 1000) return `${n} B`;
+  const units = ["KB", "MB", "GB"];
+  let v = n / 1000;
+  let i = 0;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
+    i += 1;
+  }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
+/** A model's size from its bounding box, in millimetres: `20.0 × 40.0 × 8.0 mm`. */
+export function dims(size: readonly [number, number, number]): string {
+  return `${size.map((n) => n.toFixed(1)).join(" × ")} mm`;
+}

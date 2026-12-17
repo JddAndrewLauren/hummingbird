@@ -2,11 +2,13 @@
 // write-up's lead paragraph, the counts, the six-tick bar for which of the
 // write-up's growth sections exist, the word count and when it last changed.
 // Look and feel follow the prototype's front page, on the design system's
-// tokens; the thumbnail strip is a later slice.
+// tokens. Since #927 it opens the project, and a strip of up to four
+// thumbnails tops it, the fourth saying how many more there are.
 import { Box, FileCode, Link, ScrollText } from "lucide-react";
 import type { ComponentType } from "react";
 import { ago, count, GROWTH } from "./format";
 import type { Project } from "./library";
+import { Thumb } from "./Thumb";
 import { NEAREST_THE_PRINTER } from "./order";
 
 export function StatusPill({ status }: { status: string | null }) {
@@ -16,7 +18,28 @@ export function StatusPill({ status }: { status: string | null }) {
 
 type Stat = [ComponentType<{ size?: number; "aria-hidden"?: boolean }>, number, string, string?];
 
-export function ProjectCard({ project: p, now }: { project: Project; now: number }) {
+/** Up to four models with a preview, the fourth carrying how many more. */
+export function Strip({ project: p }: { project: Project }) {
+  const drawn = p.models.filter((m) => m.preview).slice(0, 4);
+  if (drawn.length === 0) return null;
+  const rest = p.models.length - drawn.length;
+  return (
+    <div className="strip" aria-hidden>
+      {drawn.map((m, i) => (
+        <Thumb key={m.path} model={m} more={i === 3 && rest > 0 ? rest + 1 : undefined} />
+      ))}
+    </div>
+  );
+}
+
+export interface ProjectCardProps {
+  project: Project;
+  now: number;
+  href: string;
+  onOpen: (project: Project) => void;
+}
+
+export function ProjectCard({ project: p, now, href, onOpen }: ProjectCardProps) {
   const have = GROWTH.filter((g) => p.sections.includes(g)).length;
   const stats: Stat[] = (
     [
@@ -27,7 +50,18 @@ export function ProjectCard({ project: p, now }: { project: Project; now: number
     ] as Stat[]
   ).filter((s) => s[1] > 0);
   return (
-    <article className="card project-card" data-project={p.id}>
+    <a
+      className="card interactive project-card"
+      data-project={p.id}
+      href={href}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        onOpen(p);
+      }}
+    >
+      <Strip project={p} />
+      <div className="body">
       <div className="head">
         <h3>{p.title}</h3>
         <StatusPill status={p.status} />
@@ -54,6 +88,7 @@ export function ProjectCard({ project: p, now }: { project: Project; now: number
           {ago(p.changed, now)}
         </span>
       </div>
-    </article>
+      </div>
+    </a>
   );
 }

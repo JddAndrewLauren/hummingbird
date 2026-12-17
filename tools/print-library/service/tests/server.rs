@@ -55,8 +55,9 @@ fn the_scan_route_returns_every_project() {
     let json: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
     let projects = json["projects"].as_array().unwrap();
     assert_eq!(projects.len(), 7);
+    assert_eq!(json["loose"].as_array().unwrap().len(), 2);
     let first = &projects[0];
-    for key in ["id", "path", "title", "status", "tags", "description", "sections", "words", "front_matter", "counts", "changed"] {
+    for key in ["id", "path", "title", "status", "tags", "description", "sections", "words", "front_matter", "counts", "changed", "next_step", "models", "sources"] {
         assert!(first.get(key).is_some(), "missing `{key}` in {first}");
     }
     for key in ["models", "sources", "log", "links"] {
@@ -100,4 +101,62 @@ fn an_unbuilt_page_says_so() {
     assert_eq!(r.status, 503);
     // The scan still answers.
     assert_eq!(handle(&site, "GET", "/api/projects", Some("127.0.0.1:4926"), None).status, 200);
+}
+
+const HOST: Option<&str> = Some("127.0.0.1:4926");
+
+#[test]
+fn the_file_route_serves_a_model_file_from_the_synced_folder() {
+    let page = page();
+    let (_d, site) = site(page.path());
+    let r = handle(&site, "GET", "/api/file/projects/cable-tidy/clip-large.stl", HOST, None);
+    assert_eq!(r.status, 200);
+    assert_eq!(r.content_type, "model/stl");
+    assert_eq!(r.body, fs::read(site.models.join("projects/cable-tidy/clip-large.stl")).unwrap());
+    // Percent-encoded paths are decoded; a query is ignored.
+    let r = handle(&site, "GET", "/api/file/misc/calibration/cube%2D20mm.stl?x=1", HOST, None);
+    assert_eq!(r.status, 200);
+    let r = handle(&site, "GET", "/api/file/projects/cable-tidy/clip-large.3mf", HOST, None);
+    assert_eq!((r.status, r.content_type), (200, "application/octet-stream"));
+    assert_eq!(handle(&site, "GET", "/api/file/projects/cable-tidy/nope.stl", HOST, None).status, 404);
+}
+
+#[test]
+fn a_file_request_that_tries_to_leave_the_synced_folder_is_refused() {
+    let page = page();
+    let (dir, site) = site(page.path());
+    // Something worth stealing just outside the synced folder, named like a model.
+    fs::write(dir.path().join("outside.stl"), "solid secret\nendsolid secret\n").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("outside.stl"), site.models.join("link.stl")).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("notebook"), site.models.join("notebook-link")).unwrap();
+    for url in [
+        "/api/file/../outside.stl",
+        "/api/file/projects/../../outside.stl",
+        "/api/file/%2e%2e/outside.stl",
+        "/api/file/%2E%2E%2Foutside.stl",
+        "/api/file/projects/cable-tidy/..%2F..%2F..%2Foutside.stl",
+        "/api/file//etc/hosts",
+        "/api/file/%2Fetc%2Fhosts",
+        "/api/file/link.stl",
+        "/api/file/notebook-link/projects/herb-planter/README.md",
+        "/api/file/",
+        "/api/file/projects/cable-tidy/clip-large.stl%00.txt",
+    ] {
+        let r = handle(&site, "GET", url, HOST, None);
+        assert_eq!(r.status, 403, "{url}: {}", String::from_utf8_lossy(&r.body));
+        assert!(!String::from_utf8_lossy(&r.body).contains("secret"), "{url}");
+    }
+}
+
+#[test]
+fn the_file_route_serves_model_files_only_and_only_reads() {
+    let page = page();
+    let (_d, site) = site(page.path());
+    fs::write(site.models.join("projects/cable-tidy/notes.txt"), "not a model").unwrap();
+    assert_eq!(handle(&site, "GET", "/api/file/projects/cable-tidy/notes.txt", HOST, None).status, 403);
+    for method in ["POST", "PUT", "DELETE"] {
+        let r = handle(&site, method, "/api/file/projects/cable-tidy/clip-large.stl", HOST, Some("http://127.0.0.1:4926"));
+        assert_eq!(r.status, 405, "{method}");
+    }
+    assert!(site.models.join("projects/cable-tidy/clip-large.stl").is_file());
 }

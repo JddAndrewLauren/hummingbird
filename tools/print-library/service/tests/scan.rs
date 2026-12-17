@@ -2,7 +2,7 @@
 //! with what its card needs, built fresh by `fixture::build` for each test.
 
 use print_library::fixture;
-use print_library::scan::{scan, Counts, Project};
+use print_library::scan::{library, scan, Counts, Model, Project};
 use print_library::writeup::FrontMatter;
 
 /// Unix seconds at noon UTC on a fixture date.
@@ -56,8 +56,9 @@ fn a_full_project_carries_every_card_field() {
     assert_eq!(p.sections, ["Goal", "Parts", "Research", "Models", "Log", "Links", "Next step"]);
     assert!(p.words > 200, "{} words", p.words);
     assert_eq!(p.front_matter, FrontMatter::Ok);
-    // 9 stems: pot-110mm (.stl + .3mf) and reservoir (.stl + .step) count once.
-    assert_eq!(p.counts, Counts { models: 9, sources: 2, log: 5, links: 3 });
+    // 10 stems: pot-110mm (.stl + .3mf) and reservoir (.stl + .step) count once.
+    assert_eq!(p.counts, Counts { models: 10, sources: 2, log: 5, links: 3 });
+    assert_eq!(p.next_step, "Print the 110 mm pot in PETG and leave it on the sill for a week with basil.");
 }
 
 #[test]
@@ -114,4 +115,65 @@ fn a_notebook_without_projects_is_empty_and_not_a_repo_has_no_commit_time() {
     let projects = scan(dir.path(), models.path()).unwrap();
     assert_eq!(projects.len(), 1, "a folder without a README is not a project");
     assert_eq!(projects[0].changed, None);
+}
+
+fn model<'a>(p: &'a Project, path: &str) -> &'a Model {
+    p.models.iter().find(|m| m.path == path).unwrap_or_else(|| panic!("no model `{path}` in {}", p.id))
+}
+
+#[test]
+fn a_project_groups_its_files_into_models_by_stem() {
+    let (_dir, projects) = scanned();
+    let p = find(&projects, "herb-planter");
+    assert_eq!(p.models.len(), p.counts.models);
+    let paths: Vec<&str> = p.models.iter().map(|m| m.path.as_str()).collect();
+    let mut sorted = paths.clone();
+    sorted.sort();
+    assert_eq!(paths, sorted, "models come sorted by path");
+
+    let pot = model(p, "projects/herb-planter/designs/self-watering/pot-110mm");
+    assert_eq!(pot.name, "pot-110mm");
+    assert_eq!(pot.folder, "projects/herb-planter/designs/self-watering");
+    let exts: Vec<&str> = pot.formats.iter().map(|f| f.ext.as_str()).collect();
+    assert_eq!(exts, ["3mf", "stl"]);
+    assert_eq!(pot.formats[1].path, "projects/herb-planter/designs/self-watering/pot-110mm.stl");
+    assert!(pot.formats.iter().all(|f| f.size > 0 && f.modified == Some(noon(2026, 9, 3))));
+    assert_eq!(pot.preview.as_deref(), Some("projects/herb-planter/designs/self-watering/pot-110mm.stl"));
+
+    let reservoir = model(p, "projects/herb-planter/designs/self-watering/reservoir");
+    let exts: Vec<&str> = reservoir.formats.iter().map(|f| f.ext.as_str()).collect();
+    assert_eq!(exts, ["step", "stl"]);
+}
+
+#[test]
+fn a_model_with_no_stl_is_listed_without_a_preview() {
+    let (_dir, projects) = scanned();
+    let lid = model(find(&projects, "herb-planter"), "projects/herb-planter/designs/self-watering/lid");
+    let exts: Vec<&str> = lid.formats.iter().map(|f| f.ext.as_str()).collect();
+    assert_eq!(exts, ["step"]);
+    assert_eq!(lid.preview, None);
+}
+
+#[test]
+fn a_project_lists_its_sources() {
+    let (_dir, projects) = scanned();
+    let paths: Vec<&str> = find(&projects, "herb-planter").sources.iter().map(|s| s.path.as_str()).collect();
+    assert_eq!(paths, ["projects/herb-planter/params.py", "projects/herb-planter/planter.scad"]);
+    assert!(find(&projects, "drawer-labels").sources.is_empty());
+}
+
+#[test]
+fn model_folders_outside_any_project_are_listed_as_loose() {
+    let dir = tempfile::tempdir().unwrap();
+    let built = fixture::build(&fixture::shipped(), dir.path()).unwrap();
+    let lib = library(&built.main_clone, &built.models).unwrap();
+    let folders: Vec<&str> = lib.loose.iter().map(|f| f.path.as_str()).collect();
+    // `projects/retired-hook` has model files but no write-up: not a project.
+    assert_eq!(folders, ["misc/calibration", "projects/retired-hook"]);
+    let cube = &lib.loose[0].models[0];
+    assert_eq!(cube.path, "misc/calibration/cube-20mm");
+    assert_eq!(cube.preview.as_deref(), Some("misc/calibration/cube-20mm.stl"));
+    // No project's model turns up as loose.
+    assert!(lib.loose.iter().all(|f| !f.path.starts_with("projects/herb-planter")));
+    assert_eq!(lib.projects.len(), 7);
 }

@@ -54,7 +54,7 @@ rigs:
       - (cd tools/print-library && cargo run --release -- demo --port $PRINT_LIBRARY_DEMO_PORT)
     ready: curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:$PRINT_LIBRARY_DEMO_PORT/api/projects
     open: http://127.0.0.1:$PRINT_LIBRARY_DEMO_PORT/
-    data: start copies tools/print-library/fixture into a new temp folder on every run; ?order=nearest|most|recent opens an order.
+    data: start copies tools/print-library/fixture into a new temp folder on every run; ?order=nearest|most|recent opens an order, ?project=<id> a project (herb-planter has the most models), &model=<repo-relative stem> its viewer.
     needs: ["[device] Rust, git, pnpm 11 and Node 22 on PATH"]
     ports: { PRINT_LIBRARY_DEMO_PORT: 4926 }
   print-library-live:

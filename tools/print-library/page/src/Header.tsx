@@ -1,30 +1,39 @@
 // The hummingbird-style header (#926), after client/web's shell header: the
-// wordmark, the page title, a count of projects and models, and light/dark.
-// Search and New join it in later slices.
+// wordmark, the page title, a count, and light/dark. Inside a project
+// (#927) the title is the project's and the wordmark is a way back to the
+// front page. Search and New join it in later slices.
 import { Moon, Sun } from "lucide-react";
-import { count } from "./format";
 import type { Theme } from "./theme";
 
 export interface HeaderProps {
-  projects: number | null;
-  models: number | null;
+  /** The page's title: `Projects`, or the open project's. */
+  title: string;
+  /** What the badge counts, already worded; nothing while reading. */
+  badge: string | null;
+  homeHref: string;
+  onHome: () => void;
   theme: Theme;
   onTheme: () => void;
 }
 
-export function Header({ projects, models, theme, onTheme }: HeaderProps) {
+export function Header({ title, badge, homeHref, onHome, theme, onTheme }: HeaderProps) {
   const next = theme === "dark" ? "light" : "dark";
   return (
     <header className="hb-header">
-      <span className="wordmark">
+      <a
+        className="wordmark"
+        href={homeHref}
+        title="All projects"
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          onHome();
+        }}
+      >
         print <span>library</span>
-      </span>
-      <h1 className="hb-header-title">Projects</h1>
-      {projects !== null && models !== null && (
-        <span className="badge">
-          {count(projects, "project")} · {count(models, "model")}
-        </span>
-      )}
+      </a>
+      <h1 className="hb-header-title">{title}</h1>
+      {badge !== null && <span className="badge">{badge}</span>}
       <button type="button" className="iconbtn" onClick={onTheme} title={`Switch to ${next}`} aria-label={`Switch to ${next}`}>
         {theme === "dark" ? <Sun size={18} aria-hidden /> : <Moon size={18} aria-hidden />}
       </button>

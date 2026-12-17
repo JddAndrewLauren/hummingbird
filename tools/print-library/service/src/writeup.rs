@@ -17,6 +17,10 @@
 //! ---
 //! ```
 //!
+//! The **next step** is the text under `## Next step`, its lines joined
+//! with single newlines between paragraphs kept, trimmed; empty when the
+//! section is missing or empty.
+//!
 //! A fence that is never closed is **malformed**: its `key: value` lines up to
 //! the title (`# `) are still read, and the body starts at the title.
 
@@ -56,6 +60,8 @@ pub struct Writeup {
     pub log_entries: usize,
     /// Bulleted links (`- [label](url)` or `- http...`) under `## Links`.
     pub links: usize,
+    /// The text under `## Next step`, trimmed. Empty when there is none.
+    pub next_step: String,
 }
 
 /// Reads a write-up's text. Never fails.
@@ -79,6 +85,7 @@ pub fn parse(text: &str) -> Writeup {
     let mut current: Option<String> = None;
     let mut log_entries = 0;
     let mut links = 0;
+    let mut next_step: Vec<&str> = Vec::new();
     for line in body.lines() {
         if let Some(h) = line.strip_prefix("## ") {
             current = Some(h.trim().to_string());
@@ -105,6 +112,7 @@ pub fn parse(text: &str) -> Writeup {
             }
             Some("Log") if is_log_entry(line) => log_entries += 1,
             Some("Links") if is_link(line) => links += 1,
+            Some("Next step") => next_step.push(line.trim_end()),
             _ => {}
         }
     }
@@ -119,6 +127,7 @@ pub fn parse(text: &str) -> Writeup {
         words: body.split_whitespace().count(),
         log_entries,
         links,
+        next_step: next_step.join("\n").trim().to_string(),
     }
 }
 
@@ -243,6 +252,14 @@ mod tests {
         assert_eq!(w.status, None);
         assert_eq!(w.title, None);
         assert_eq!(w.description, "");
+    }
+
+    #[test]
+    fn the_next_step_is_the_text_under_its_heading() {
+        let w = parse("# T\n\n## Next step\n\nPrint the pot.\n\nThen wait a week.\n\n## After\n\nNot this.\n");
+        assert_eq!(w.next_step, "Print the pot.\n\nThen wait a week.");
+        assert_eq!(parse(FULL).next_step, "");
+        assert_eq!(parse("# T\n\n## Next step\n").next_step, "");
     }
 
     #[test]

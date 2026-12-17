@@ -1,4 +1,5 @@
-//! The loopback server: the scan route and the built page (#926).
+//! The loopback server: the scan route, the file route and the built page
+//! (#926, #927).
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -14,8 +15,11 @@
 //!
 //! Routes:
 //!
-//! - `GET /api/projects`: `{"projects": [...]}`, one entry per project as
-//!   `crate::scan::Project` serializes it, scanned afresh on every request.
+//! - `GET /api/projects`: `{"projects": [...], "loose": [...]}`, as
+//!   `crate::scan::Library` serializes it, scanned afresh on every request.
+//! - `GET /api/file/<path>`: one model file from the **synced model folder**,
+//!   `<path>` being its repo-relative path, percent-encoded (#927). Read-only
+//!   (any other method is 405) and confined to that folder, see [`model_file`].
 //! - anything else under `/api/`: 404.
 //! - every other `GET`: a file from the built page (`page/dist`), `/` being
 //!   `index.html`. 503 when the page has not been built.
@@ -81,14 +85,19 @@ pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: 
         if method != "GET" && method != "HEAD" {
             return Reply::text(405, "method not allowed");
         }
-        return match scan::scan(&site.main_clone, &site.models) {
-            Ok(projects) => {
-                let body = serde_json::to_vec(&serde_json::json!({ "projects": projects }))
-                    .expect("the scan always serializes");
+        return match scan::library(&site.main_clone, &site.models) {
+            Ok(library) => {
+                let body = serde_json::to_vec(&library).expect("the scan always serializes");
                 Reply { status: 200, content_type: "application/json", body }
             }
             Err(e) => Reply::text(500, &format!("scan failed: {e}")),
         };
+    }
+    if let Some(rel) = path.strip_prefix("/api/file/") {
+        if method != "GET" && method != "HEAD" {
+            return Reply::text(405, "method not allowed: model files are read-only here");
+        }
+        return model_file(&site.models, rel);
     }
     if path.starts_with("/api/") {
         return Reply::text(404, "no such route");
@@ -97,6 +106,66 @@ pub fn handle(site: &Site, method: &str, url: &str, host: Option<&str>, origin: 
         return Reply::text(405, "method not allowed");
     }
     static_file(&site.page, path)
+}
+
+/// One model file from the synced folder `models`, by its percent-encoded
+/// repo-relative path. It **cannot be walked out of that folder**, and each
+/// rule refuses with 403:
+///
+/// - after decoding, the path must be relative and every component a plain
+///   name: no `..`, no `.`, no root, no empty path, no NUL byte (so `%2e%2e`
+///   and `%2f` are caught too, since the check runs on the decoded path);
+/// - it must name a model file (`crate::models::is_model`), so nothing else
+///   that happens to sit in the folder is served;
+/// - the file it resolves to, symlinks followed, must still be inside the
+///   folder as resolved, so a link pointing out is refused.
+///
+/// A path that passes and names nothing is 404. Nothing here writes.
+fn model_file(models: &Path, encoded: &str) -> Reply {
+    const REFUSED: &str = "refused: the file route serves model files inside the synced model folder only";
+    let Some(rel) = percent_decode(encoded) else { return Reply::text(403, REFUSED) };
+    let rel_path = Path::new(&rel);
+    let plain = !rel.is_empty()
+        && !rel.contains('\0')
+        && rel_path.components().all(|c| matches!(c, Component::Normal(_)));
+    let name = rel_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if !plain || !crate::models::is_model(name) {
+        return Reply::text(403, REFUSED);
+    }
+    let Ok(root) = fs::canonicalize(models) else { return Reply::text(404, "not found") };
+    let Ok(target) = fs::canonicalize(models.join(rel_path)) else { return Reply::text(404, "not found") };
+    if !target.starts_with(&root) {
+        return Reply::text(403, REFUSED);
+    }
+    if !target.is_file() {
+        return Reply::text(404, "not found");
+    }
+    match fs::read(&target) {
+        Ok(body) => {
+            let stl = name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("stl"));
+            Reply { status: 200, content_type: if stl { "model/stl" } else { "application/octet-stream" }, body }
+        }
+        Err(_) => Reply::text(404, "not found"),
+    }
+}
+
+/// Decodes `%XX` escapes; `None` for a broken escape or bytes that are not
+/// UTF-8. `+` stays `+` (a path, not a form).
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 fn static_file(page: &Path, path: &str) -> Reply {

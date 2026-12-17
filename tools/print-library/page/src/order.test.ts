@@ -14,6 +14,9 @@ const p = (id: string, over: Partial<Project> = {}): Project => ({
   front_matter: "ok",
   counts: { models: 0, sources: 0, log: 0, links: 0 },
   changed: null,
+  next_step: "",
+  models: [],
+  sources: [],
   ...over,
 });
 
