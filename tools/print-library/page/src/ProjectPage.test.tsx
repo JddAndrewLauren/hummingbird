@@ -51,6 +51,13 @@ const page = () =>
 const cards = (html: string) => [...html.matchAll(/data-model="([^"]+)"/g)].map((m) => m[1]);
 
 describe("inside a project", () => {
+  it("offers the whole write-up in the reader (#928)", () => {
+    const html = renderToStaticMarkup(
+      <ProjectPage project={project} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} readHref="/?doc=w" onRead={() => {}} />,
+    );
+    expect(html).toContain('href="/?doc=w" data-read="projects/herb-planter"');
+    expect(html).toContain("Read the whole project");
+  });
   it("shows one card per model, in the scan's order", () => {
     expect(cards(page())).toEqual(models.map((m) => m.path));
   });

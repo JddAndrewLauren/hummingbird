@@ -1,7 +1,7 @@
 // What the service's scan route (`GET /api/projects`, see
 // `../../service/src/scan.rs`) answers: one entry per project in the
-// notebook, with its models and sources, and the loose model folders that
-// belong to no project. "Project" is the print library's word (its README's
+// notebook, with its models and sources, the loose model folders that
+// belong to no project, and the notebook's notes (#928). "Project" is the print library's word (its README's
 // glossary), never a hummingbird Project. Model files are read through the
 // file route (`fileUrl`), which serves the synced model folder only.
 
@@ -66,9 +66,19 @@ export interface Project {
   sources: Source[];
 }
 
+/** A note in the notebook's knowledge base or resources (#928). */
+export interface Note {
+  /** Repo-relative, with its extension: what the doc route takes. */
+  path: string;
+  title: string;
+  /** The `kb/` subfolder holding it, else its top folder's name. */
+  group: string;
+}
+
 export interface Library {
   projects: Project[];
   loose: LooseFolder[];
+  notes: Note[];
 }
 
 export async function fetchLibrary(): Promise<Library> {

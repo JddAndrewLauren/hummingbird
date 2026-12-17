@@ -4,7 +4,8 @@
 //! comes from the operator's notebook (plan #924). It is three things:
 //!
 //! - `notebook/`: the notebook's text, copied into a new git repo with one
-//!   commit per project, dated from `history.toml`;
+//!   commit per project, dated from `history.toml`, then one for its notes
+//!   (`kb/`, `resources/`, #928);
 //! - `models/`: the synced model folder, copied with each file's
 //!   modification time set from `history.toml`;
 //! - `history.toml`: those dates, chosen so each of the page's three orders
@@ -116,6 +117,16 @@ pub fn build(source: &Path, dest: &Path) -> Result<Built, FixtureError> {
 
         let stamp = noon(dates.models_modified.as_deref().unwrap_or(&dates.committed))?;
         set_mtimes(&models.join(&rel), stamp)?;
+    }
+    // The notes (#928) go in one last commit, dated with the newest project,
+    // so the clone is clean and no project's own last commit moves.
+    let notes: Vec<&str> = crate::scan::NOTES_DIRS.iter().copied().filter(|d| main_clone.join(d).is_dir()).collect();
+    if !notes.is_empty() {
+        let newest = history.projects.values().map(|d| d.committed.as_str()).max().unwrap_or("1970-01-01");
+        let mut add = vec!["add", "--"];
+        add.extend(&notes);
+        git(&main_clone, &add, None)?;
+        git(&main_clone, &["commit", "-q", "-m", "notes: fixture history"], Some(noon(newest)?))?;
     }
 
     let config = dest.join("config.toml");

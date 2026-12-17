@@ -1,9 +1,9 @@
 // Inside one project (#927): the breadcrumb back to the front page, the
 // write-up's header (status, tags, description, next step; read-only for
-// now) and every model as a card in one flat list (groups are a later
+// now), a way to read the whole write-up in the reader (#928), and every model as a card in one flat list (groups are a later
 // slice). Pure: it draws what it is given, so the tests render it without
 // a server.
-import { ChevronRight } from "lucide-react";
+import { BookOpen, ChevronRight } from "lucide-react";
 import { count } from "./format";
 import type { Model, Project } from "./library";
 import { ModelGrid } from "./ModelCard";
@@ -15,9 +15,12 @@ export interface ProjectPageProps {
   onHome: () => void;
   modelHref: (m: Model) => string;
   onModel: (m: Model) => void;
+  /** The page's URL for the write-up open in the reader, and opening it (#928). */
+  readHref?: string;
+  onRead?: () => void;
 }
 
-export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel }: ProjectPageProps) {
+export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, readHref, onRead }: ProjectPageProps) {
   const drawn = p.models.filter((m) => m.preview).length;
   return (
     <div className="project-page" data-project-page={p.id}>
@@ -46,6 +49,21 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel }
           ))}
         </div>
         {p.description && <p className="lead">{p.description}</p>}
+        {readHref && onRead && (
+          <a
+            className="btn"
+            href={readHref}
+            data-read={p.path}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              e.preventDefault();
+              onRead();
+            }}
+          >
+            <BookOpen size={16} aria-hidden />
+            Read the whole project
+          </a>
+        )}
         {p.next_step && (
           <div className="card accent next-step">
             <span className="hb-meta">Next step</span>

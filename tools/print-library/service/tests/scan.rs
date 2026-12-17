@@ -177,3 +177,35 @@ fn model_folders_outside_any_project_are_listed_as_loose() {
     assert!(lib.loose.iter().all(|f| !f.path.starts_with("projects/herb-planter")));
     assert_eq!(lib.projects.len(), 7);
 }
+
+#[test]
+fn the_scan_lists_the_notebook_notes_with_title_and_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let built = fixture::build(&fixture::shipped(), dir.path()).unwrap();
+    let lib = library(&built.main_clone, &built.models).unwrap();
+    let notes: Vec<(&str, &str, &str)> =
+        lib.notes.iter().map(|n| (n.path.as_str(), n.title.as_str(), n.group.as_str())).collect();
+    assert_eq!(
+        notes,
+        [
+            ("kb/adhesion/first-layer.md", "First-layer adhesion", "adhesion"),
+            ("kb/materials/petg.md", "PETG", "materials"),
+            ("resources/suppliers.md", "Filament suppliers", "resources"),
+        ]
+    );
+}
+
+#[test]
+fn a_note_with_no_heading_is_named_by_its_file_and_other_files_are_not_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let models = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("kb/.drafts")).unwrap();
+    std::fs::write(dir.path().join("kb/loose-ends.md"), "Just text.\n").unwrap();
+    std::fs::write(dir.path().join("kb/.drafts/hidden.md"), "# Hidden\n").unwrap();
+    std::fs::write(dir.path().join("kb/photo.png"), "png").unwrap();
+    std::fs::write(dir.path().join("elsewhere.md"), "# Not a note\n").unwrap();
+    let lib = library(dir.path(), models.path()).unwrap();
+    let notes: Vec<(&str, &str, &str)> =
+        lib.notes.iter().map(|n| (n.path.as_str(), n.title.as_str(), n.group.as_str())).collect();
+    assert_eq!(notes, [("kb/loose-ends.md", "loose-ends", "kb")]);
+}
