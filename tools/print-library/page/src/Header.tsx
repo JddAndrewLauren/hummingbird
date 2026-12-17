@@ -42,12 +42,6 @@ export function Header({ title, badge, homeHref, onHome, theme, onTheme, onSearc
       </a>
       <h1 className="hb-header-title">{title}</h1>
       {badge !== null && <span className="badge">{badge}</span>}
-      {onNew && (
-        <button type="button" className="btn primary" id="new-trigger" onClick={onNew} title="New project">
-          <Feather size={17} aria-hidden />
-          New
-        </button>
-      )}
       <button type="button" className="iconbtn" id={SEARCH_TRIGGER_ID} onClick={onSearch} title="Search ( / )" aria-label="Search">
         <Search size={18} aria-hidden />
       </button>

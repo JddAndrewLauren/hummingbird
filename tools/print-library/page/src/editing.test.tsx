@@ -66,7 +66,7 @@ describe("New on the front page", () => {
   it("is in the header only when offered", () => {
     const header = (onNew?: () => void) =>
       renderToStaticMarkup(<Header title="Projects" badge={null} homeHref="/" onHome={() => {}} theme="light" onTheme={() => {}} onSearch={() => {}} onNew={onNew} />);
-    expect(header(() => {})).toContain('id="new-trigger"');
+    expect(header(() => {}).match(/id="new-trigger"/g)).toHaveLength(1);
     expect(header()).not.toContain("new-trigger");
   });
 
