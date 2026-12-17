@@ -5,7 +5,15 @@
 // glossary), never a hummingbird Project. Model files are read through the
 // file route (`fileUrl`), which serves the synced model folder only. Since
 // #929 each project carries its `library.yaml` (`ProjectTree`), which
-// `api.ts` writes.
+// `api.ts` writes. Since #932 the project, each group and each model carry
+// `starred` and `archived` (`Flags`); the scan returns archived things,
+// marked, and `flags.ts` decides what hiding them means.
+
+/** Star and archive (#932). Absent reads as `false`. */
+export interface Flags {
+  starred?: boolean;
+  archived?: boolean;
+}
 
 export interface Counts {
   models: number;
@@ -27,7 +35,7 @@ export interface ModelFile {
 }
 
 /** A model: a file stem, and the files that share it. */
-export interface Model {
+export interface Model extends Flags {
   /** Repo-relative, without an extension. */
   path: string;
   name: string;
@@ -40,8 +48,9 @@ export interface Model {
   group: string | null;
 }
 
-/** One group in a project's `library.yaml` (#929). */
-export interface Group {
+/** One group in a project's `library.yaml` (#929). Its `archived` is its
+ * own flag: a group inside an archived one is hidden too. */
+export interface Group extends Flags {
   /** Generated and stable: a rename never changes it. */
   id: string;
   name: string;
@@ -65,14 +74,15 @@ export interface Wanted {
 }
 
 /** A `library.yaml` entry whose model file is gone. Kept, shown as missing. */
-export interface Missing {
+export interface Missing extends Flags {
   path: string;
   name: string;
   group: string | null;
 }
 
-/** A project's `library.yaml`, as the scan reads it. */
-export interface ProjectTree {
+/** A project's `library.yaml`, as the scan reads it; its flags are the
+ * project's own (#932). */
+export interface ProjectTree extends Flags {
   /** What a write names, so a file changed on disk since is never overwritten. */
   revision: string;
   /** Why the file cannot be read; while set, writes are refused. */
@@ -104,6 +114,7 @@ export interface Project {
   sections: string[];
   words: number;
   front_matter: "ok" | "missing" | "malformed";
+  /** `models` counts live models only (#932): not archived, not inside an archived group. */
   counts: Counts;
   /** Unix seconds: the newest commit, or a newer synced model file. */
   changed: number | null;

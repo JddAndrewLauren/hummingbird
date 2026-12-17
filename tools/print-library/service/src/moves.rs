@@ -27,8 +27,18 @@
 //! written to temporary files beside their targets and flushed, and only
 //! then is each renamed over its target. If the second rename fails, the
 //! first file is put back as it was (its old bytes, or no file if there was
-//! none), so a failure midway leaves both files as they were. Iterations
-//! stay settled on both sides (`groups::settle_iterations`).
+//! none), so a failure midway leaves both files as they were. If putting it
+//! back fails too, the move is reported as torn ([`MoveError::Torn`]),
+//! naming the file that holds the move, and the other file's new text is
+//! kept beside it to recover by hand. Nothing covers the machine stopping
+//! between the two renames. Iterations stay settled on both sides
+//! (`groups::settle_iterations`).
+//!
+//! **Wanted models** (#930 review) move like a model's entry: within a
+//! project their `group` changes; across projects the record is carried,
+//! replacing a clashing id. **A loose model** (in no project's folder,
+//! listed by no file) moves into a project by an entry added to that
+//! project's file alone; the request names no `from`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -40,15 +50,20 @@ use serde::Deserialize;
 use crate::groups::{self, LibraryFile, ModelEntry, Read, WriteError};
 use crate::scan;
 
-/// What is being moved: exactly one of `group` and `model`.
+/// What is being moved: exactly one of `group`, `model` and `wanted`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct MoveRequest {
-    pub from: Side,
+    /// The project it is in; absent only for a loose model (in no project).
+    #[serde(default)]
+    pub from: Option<Side>,
     #[serde(default)]
     pub group: Option<String>,
     /// A model's stem, repo-relative.
     #[serde(default)]
     pub model: Option<String>,
+    /// A wanted model's id.
+    #[serde(default)]
+    pub wanted: Option<String>,
     pub to: Destination,
 }
 
@@ -86,8 +101,12 @@ pub struct Moved {
 pub enum MoveError {
     /// A project named is not in the notebook.
     NoProject(String),
-    /// Refused or failed as any group write is.
+    /// Refused or failed as any group write is; nothing was written.
     Write(WriteError),
+    /// A move across projects failed half way and could not be undone:
+    /// `written` holds the move and the other file does not. `kept` is the
+    /// other file's new text, left beside it to recover by hand.
+    Torn { written: PathBuf, kept: Option<PathBuf>, cause: io::Error, rollback: io::Error },
 }
 
 impl std::fmt::Display for MoveError {
@@ -95,6 +114,13 @@ impl std::fmt::Display for MoveError {
         match self {
             MoveError::NoProject(id) => write!(f, "no project `{id}` in the notebook"),
             MoveError::Write(e) => e.fmt(f),
+            MoveError::Torn { written, kept, cause, rollback } => {
+                write!(f, "the move failed half way ({cause}) and could not be undone ({rollback}): {} already holds it", written.display())?;
+                match kept {
+                    Some(k) => write!(f, "; the other project's new {} is kept at {} to recover by hand", groups::FILE, k.display()),
+                    None => write!(f, "; the other project's file was not written"),
+                }
+            }
         }
     }
 }
@@ -165,10 +191,12 @@ pub fn apply(main_clone: &Path, req: &MoveRequest) -> Result<Moved, MoveError> {
             Err(MoveError::NoProject(id.to_string()))
         }
     };
-    let from_dir = dir(&req.from.project)?;
-    let same = req.from.project == req.to.project;
+    let dest = req.to.group.as_deref();
+    let Some(side) = &req.from else { return place_loose(main_clone, req, dir(&req.to.project)?) };
+    let from_dir = dir(&side.project)?;
+    let same = side.project == req.to.project;
     let to_dir = if same { from_dir.clone() } else { dir(&req.to.project)? };
-    let (mut from, from_bytes) = load(&from_dir, &req.from.revision)?;
+    let (mut from, from_bytes) = load(&from_dir, &side.revision)?;
     let (mut to, to_bytes) = if same {
         (LibraryFile::default(), None)
     } else {
@@ -176,35 +204,61 @@ pub fn apply(main_clone: &Path, req: &MoveRequest) -> Result<Moved, MoveError> {
         load(&to_dir, revision)?
     };
 
-    let ids = match (&req.group, &req.model) {
-        (Some(group), None) if same => {
-            move_group_within(&mut from, group, req.to.group.as_deref())?;
-            BTreeMap::from([(group.clone(), group.clone())])
+    let mut ids = BTreeMap::new();
+    match (&req.group, &req.model, &req.wanted) {
+        (Some(group), None, None) if same => {
+            move_group_within(&mut from, group, dest)?;
+            ids.insert(group.clone(), group.clone());
         }
-        (Some(group), None) => move_group_across(&mut from, &mut to, group, req.to.group.as_deref())?,
-        (None, Some(model)) => {
+        (Some(group), None, None) => ids = move_group_across(&mut from, &mut to, group, dest)?,
+        (None, Some(model), None) => {
             let owner = owners(main_clone).remove(model).or_else(|| folder_project(model));
-            if owner.as_deref() != Some(req.from.project.as_str()) {
-                return Err(WriteError::Invalid(format!("`{model}` is not in project `{}`", req.from.project)).into());
+            if owner.as_deref() != Some(side.project.as_str()) {
+                return Err(WriteError::Invalid(format!("`{model}` is not in project `{}`", side.project)).into());
             }
             if same {
-                move_model_within(&mut from, model, req.to.group.as_deref())?;
+                move_model_within(&mut from, model, dest)?;
             } else {
-                move_model_across(&mut from, &mut to, model, req.to.group.as_deref())?;
+                move_model_across(&mut from, &mut to, model, dest)?;
             }
-            BTreeMap::new()
         }
-        _ => return Err(WriteError::Invalid("name one `group` or one `model` to move".into()).into()),
-    };
+        (None, None, Some(wanted)) if same => {
+            move_wanted_within(&mut from, wanted, dest)?;
+            ids.insert(wanted.clone(), wanted.clone());
+        }
+        (None, None, Some(wanted)) => {
+            let fresh = move_wanted_across(&mut from, &mut to, wanted, dest)?;
+            ids.insert(wanted.clone(), fresh);
+        }
+        _ => return Err(WriteError::Invalid("name one `group`, `model` or `wanted` to move".into()).into()),
+    }
 
     let mut writes = vec![Pending { dir: from_dir, text: to_text(&from)?, original: from_bytes }];
-    let mut projects = vec![req.from.project.clone()];
+    let mut projects = vec![side.project.clone()];
     if !same {
         writes.push(Pending { dir: to_dir, text: to_text(&to)?, original: to_bytes });
         projects.push(req.to.project.clone());
     }
     commit(&writes)?;
     Ok(Moved { projects, ids })
+}
+
+/// A loose model (in no project's folder, listed by no project's file) is
+/// placed in a project by adding its entry to that project's file alone.
+fn place_loose(main_clone: &Path, req: &MoveRequest, to_dir: PathBuf) -> Result<Moved, MoveError> {
+    let Some(model) = req.model.as_deref().filter(|_| req.group.is_none() && req.wanted.is_none()) else {
+        return Err(WriteError::Invalid("only a loose model moves without a `from` project".into()).into());
+    };
+    // A `projects/<x>` folder with no write-up is no project: its models are loose.
+    let in_project = folder_project(model).is_some_and(|id| main_clone.join(scan::PROJECTS_DIR).join(id).join("README.md").is_file());
+    if in_project || owners(main_clone).contains_key(model) {
+        return Err(WriteError::Invalid(format!("`{model}` is not a loose model; name the project it is in")).into());
+    }
+    let revision = req.to.revision.as_deref().ok_or_else(|| WriteError::Invalid("the destination project's revision is needed".into()))?;
+    let (mut to, to_bytes) = load(&to_dir, revision)?;
+    move_model_across(&mut LibraryFile::default(), &mut to, model, req.to.group.as_deref())?;
+    commit(&[Pending { dir: to_dir, text: to_text(&to)?, original: to_bytes }])?;
+    Ok(Moved { projects: vec![req.to.project.clone()], ids: BTreeMap::new() })
 }
 
 /// Reads a project's file and checks the revision; answers the file (empty
@@ -348,6 +402,33 @@ fn move_model_across(from: &mut LibraryFile, to: &mut LibraryFile, model: &str, 
     Ok(())
 }
 
+fn move_wanted_within(file: &mut LibraryFile, id: &str, dest: Option<&str>) -> Result<(), WriteError> {
+    has_group(file, dest)?;
+    let groups: HashSet<&str> = file.groups.iter().map(|g| g.id.as_str()).collect();
+    let w = file.wanted.iter_mut().find(|w| w.id == id).ok_or_else(|| WriteError::Invalid(format!("no wanted model `{id}` in this project")))?;
+    // As the scan shows it: a group that does not exist reads as the top level.
+    if w.group.as_deref().filter(|g| groups.contains(g)) == dest {
+        return Err(WriteError::Invalid("it is already there".into()));
+    }
+    w.group = dest.map(str::to_string);
+    Ok(())
+}
+
+/// Carries a wanted model's record to `to`; answers its id there (a fresh
+/// one when `to` already uses it).
+fn move_wanted_across(from: &mut LibraryFile, to: &mut LibraryFile, id: &str, dest: Option<&str>) -> Result<String, WriteError> {
+    has_group(to, dest)?;
+    let i = from.wanted.iter().position(|w| w.id == id).ok_or_else(|| WriteError::Invalid(format!("no wanted model `{id}` in this project")))?;
+    let mut w = from.wanted.remove(i);
+    if to.wanted.iter().any(|t| t.id == w.id) || to.groups.iter().any(|t| t.id == w.id) {
+        w.id = groups::new_id(to, 'w');
+    }
+    w.group = dest.map(str::to_string);
+    let fresh = w.id.clone();
+    to.wanted.push(w);
+    Ok(fresh)
+}
+
 fn entry_for(model: &str, group: Option<&str>) -> ModelEntry {
     ModelEntry { path: model.to_string(), group: group.map(str::to_string), name: None, note: None, starred: false, archived: false, extra: BTreeMap::new() }
 }
@@ -364,10 +445,14 @@ struct Pending {
 thread_local! {
     /// Tests only: fail the rename of the write at this index.
     static FAIL_RENAME: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Tests only: fail putting files back after a failed rename.
+    static FAIL_ROLLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Writes every file or none (see the module header).
-fn commit(writes: &[Pending]) -> Result<(), WriteError> {
+/// Writes every file or none (see the module header). If a rename fails
+/// and putting the earlier files back fails too, the answer is
+/// [`MoveError::Torn`], never an ordinary write error.
+fn commit(writes: &[Pending]) -> Result<(), MoveError> {
     let mut staged = Vec::new();
     for w in writes {
         let mut tmp = tempfile::Builder::new().prefix(".library.yaml.").tempfile_in(&w.dir)?;
@@ -377,38 +462,59 @@ fn commit(writes: &[Pending]) -> Result<(), WriteError> {
     }
     for (i, tmp) in staged.into_iter().enumerate() {
         #[cfg(test)]
-        if FAIL_RENAME.with(|f| f.get()) == Some(i) {
-            rollback(&writes[..i]);
-            return Err(WriteError::Io(io::Error::other("injected failure")));
-        }
+        let tmp = if FAIL_RENAME.with(|f| f.get()) == Some(i) {
+            return Err(undo(writes, i, io::Error::other("injected failure"), Some(tmp)));
+        } else {
+            tmp
+        };
         if let Err(e) = tmp.persist(writes[i].dir.join(groups::FILE)) {
-            rollback(&writes[..i]);
-            return Err(WriteError::Io(e.error));
+            return Err(undo(writes, i, e.error, Some(e.file)));
         }
     }
     Ok(())
 }
 
-/// Puts back files already renamed over, as they were before.
-fn rollback(done: &[Pending]) {
+/// After the rename of `writes[failed]` failed with `cause`: puts back the
+/// files renamed before it. If that fails too, keeps the unwritten staged
+/// file (`staged`) on disk, so its records can be recovered by hand, and
+/// answers [`MoveError::Torn`].
+fn undo(writes: &[Pending], failed: usize, cause: io::Error, staged: Option<tempfile::NamedTempFile>) -> MoveError {
+    match rollback(&writes[..failed]) {
+        Ok(()) => MoveError::Write(WriteError::Io(cause)),
+        Err((written, rollback)) => {
+            let kept = staged.and_then(|t| t.keep().ok()).map(|(_, path)| path);
+            MoveError::Torn { written, kept, cause, rollback }
+        }
+    }
+}
+
+/// Puts back files already renamed over, as they were before. The first
+/// that cannot be put back is answered, with why.
+fn rollback(done: &[Pending]) -> Result<(), (PathBuf, io::Error)> {
+    let mut failed = None;
     for w in done {
         let target = w.dir.join(groups::FILE);
-        match &w.original {
-            None => {
-                let _ = fs::remove_file(&target);
+        let put = || -> io::Result<()> {
+            #[cfg(test)]
+            if FAIL_ROLLBACK.with(|f| f.get()) {
+                return Err(io::Error::other("injected rollback failure"));
             }
-            Some(bytes) => {
-                let put = || -> io::Result<()> {
+            match &w.original {
+                None => fs::remove_file(&target),
+                Some(bytes) => {
                     let mut tmp = tempfile::Builder::new().prefix(".library.yaml.").tempfile_in(&w.dir)?;
                     tmp.write_all(bytes)?;
                     tmp.as_file().sync_all()?;
                     tmp.persist(&target).map_err(|e| e.error)?;
                     Ok(())
-                };
-                let _ = put();
+                }
             }
+        };
+        if let Err(e) = put() {
+            failed.get_or_insert((target, e));
         }
     }
+    failed.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
@@ -431,9 +537,10 @@ mod tests {
         let herb_before = fs::read(herb.join(groups::FILE)).unwrap();
         let cable_before = fs::read(cable.join(groups::FILE)).unwrap();
         let req = MoveRequest {
-            from: Side { project: "herb-planter".into(), revision: rev(&herb) },
+            from: Some(Side { project: "herb-planter".into(), revision: rev(&herb) }),
             group: Some("g4pt03".into()),
             model: None,
+            wanted: None,
             to: Destination { project: "cable-tidy".into(), revision: Some(rev(&cable)), group: None },
         };
         FAIL_RENAME.with(|f| f.set(Some(1)));
@@ -461,9 +568,10 @@ mod tests {
         // The source has no file and is written first, so a failure on the
         // second (the destination) must take the new file away again.
         let req = MoveRequest {
-            from: Side { project: "cable-tidy".into(), revision: groups::ABSENT.into() },
+            from: Some(Side { project: "cable-tidy".into(), revision: groups::ABSENT.into() }),
             group: None,
             model: Some("projects/cable-tidy/clip-small".into()),
+            wanted: None,
             to: Destination { project: "herb-planter".into(), revision: Some(rev(&herb)), group: Some("g4pl02".into()) },
         };
         let herb_before = fs::read(herb.join(groups::FILE)).unwrap();
@@ -472,6 +580,36 @@ mod tests {
         FAIL_RENAME.with(|f| f.set(None));
         assert!(!cable.join(groups::FILE).exists());
         assert_eq!(fs::read(herb.join(groups::FILE)).unwrap(), herb_before);
+    }
+
+    #[test]
+    fn a_rollback_that_fails_is_reported_torn_and_keeps_the_unwritten_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let built = fixture::build(&fixture::shipped(), tmp.path()).unwrap();
+        let herb = built.main_clone.join("projects/herb-planter");
+        let cable = built.main_clone.join("projects/cable-tidy");
+        let req = MoveRequest {
+            from: Some(Side { project: "herb-planter".into(), revision: rev(&herb) }),
+            group: Some("g4pt03".into()),
+            model: None,
+            wanted: None,
+            to: Destination { project: "cable-tidy".into(), revision: Some(groups::ABSENT.into()), group: None },
+        };
+        FAIL_RENAME.with(|f| f.set(Some(1)));
+        FAIL_ROLLBACK.with(|f| f.set(true));
+        let err = apply(&built.main_clone, &req).unwrap_err();
+        FAIL_RENAME.with(|f| f.set(None));
+        FAIL_ROLLBACK.with(|f| f.set(false));
+        let MoveError::Torn { written, kept, .. } = &err else { panic!("not torn: {err}") };
+        assert_eq!(written, &herb.join(groups::FILE));
+        // The source already lost Pot; the destination's new text is kept beside it.
+        assert!(!fs::read_to_string(herb.join(groups::FILE)).unwrap().contains("g4pt03"));
+        let kept = kept.as_ref().expect("the staged destination file is kept");
+        assert_eq!(kept.parent(), Some(cable.as_path()));
+        assert!(fs::read_to_string(kept).unwrap().contains("g4pt03"));
+        assert!(!cable.join(groups::FILE).exists());
+        let said = err.to_string();
+        assert!(said.contains("could not be undone") && said.contains(&kept.display().to_string()), "{said}");
     }
 
     #[test]

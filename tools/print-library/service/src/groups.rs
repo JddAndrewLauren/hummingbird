@@ -23,6 +23,13 @@
 //! **Wanted.** A model with no file yet: a name, an optional source link, a
 //! group.
 //!
+//! **Flags** (#932). The project itself, each group and each model entry
+//! carry `starred` and `archived` ([`set_flags`]). Archiving hides a thing
+//! from the page and from every count, and hides everything inside an
+//! archived group ([`gone_groups`], [`is_live`]); it never moves or deletes
+//! a file. Flagging a model with no entry writes one at the top level, and
+//! an entry left carrying nothing is dropped.
+//!
 //! **Tolerant reading.** The notebook is edited by hand. A parent or group id
 //! that names nothing, or a loop of parents, puts the group or model at the
 //! top level for display; the file itself is left as it is. Keys this
@@ -158,6 +165,9 @@ pub struct Tree {
     pub revision: String,
     /// Why the file could not be read; while set, writes are refused.
     pub error: Option<String>,
+    /// The project's own flags (#932).
+    pub starred: bool,
+    pub archived: bool,
     /// In the file's order, each `parent` resolved: one that names no group
     /// or closes a loop reads as `null`.
     pub groups: Vec<GroupView>,
@@ -175,6 +185,9 @@ pub struct GroupView {
     pub note: Option<String>,
     pub state: Option<String>,
     pub status: Option<String>,
+    pub starred: bool,
+    /// Its own flag; a group inside an archived one is hidden too ([`gone_groups`]).
+    pub archived: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -191,6 +204,17 @@ pub struct MissingView {
     /// The entry's name, else the stem's last component.
     pub name: String,
     pub group: Option<String>,
+    pub starred: bool,
+    pub archived: bool,
+}
+
+/// Where an entry puts an existing model, and its flags (#932).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Placed {
+    /// The resolved group; `None` is the top level.
+    pub group: Option<String>,
+    pub starred: bool,
+    pub archived: bool,
 }
 
 /// One read of a project's file.
@@ -248,19 +272,23 @@ pub fn read(project_dir: &Path) -> io::Result<Read> {
 }
 
 /// What the scan shows of `read`, given the stems that have files.
-/// Returns the tree, and each existing stem's group (the resolved one).
-pub fn view(read: &Read, stems: &HashSet<String>) -> (Tree, BTreeMap<String, String>) {
+/// Returns the tree, and each existing stem's entry: its group (the
+/// resolved one) and flags. A stem with no entry is at the top level,
+/// unflagged.
+pub fn view(read: &Read, stems: &HashSet<String>) -> (Tree, BTreeMap<String, Placed>) {
     let mut placed = BTreeMap::new();
+    let empty = |revision: String, error: Option<String>| Tree {
+        revision,
+        error,
+        starred: false,
+        archived: false,
+        groups: vec![],
+        wanted: vec![],
+        missing: vec![],
+    };
     let file = match read {
-        Read::Absent => {
-            return (Tree { revision: ABSENT.into(), error: None, groups: vec![], wanted: vec![], missing: vec![] }, placed)
-        }
-        Read::Broken { error, revision } => {
-            return (
-                Tree { revision: revision.clone(), error: Some(error.clone()), groups: vec![], wanted: vec![], missing: vec![] },
-                placed,
-            )
-        }
+        Read::Absent => return (empty(ABSENT.into(), None), placed),
+        Read::Broken { error, revision } => return (empty(revision.clone(), Some(error.clone())), placed),
         Read::Ok { file, .. } => file,
     };
     let parents = resolved_parents(file);
@@ -277,6 +305,8 @@ pub fn view(read: &Read, stems: &HashSet<String>) -> (Tree, BTreeMap<String, Str
             note: g.note.clone(),
             state: g.state.clone(),
             status: g.status.clone(),
+            starred: g.starred,
+            archived: g.archived,
         })
         .collect();
     let wanted = file
@@ -288,15 +318,41 @@ pub fn view(read: &Read, stems: &HashSet<String>) -> (Tree, BTreeMap<String, Str
     for m in &file.models {
         let group = known(&m.group);
         if stems.contains(&m.path) {
-            if let Some(g) = group {
-                placed.entry(m.path.clone()).or_insert(g);
-            }
+            placed.entry(m.path.clone()).or_insert(Placed { group, starred: m.starred, archived: m.archived });
         } else {
             let name = m.name.clone().unwrap_or_else(|| m.path.rsplit('/').next().unwrap_or(&m.path).to_string());
-            missing.push(MissingView { path: m.path.clone(), name, group });
+            missing.push(MissingView { path: m.path.clone(), name, group, starred: m.starred, archived: m.archived });
         }
     }
-    (Tree { revision: read.revision().to_string(), error: None, groups, wanted, missing }, placed)
+    let tree = Tree { revision: read.revision().to_string(), error: None, starred: file.starred, archived: file.archived, groups, wanted, missing };
+    (tree, placed)
+}
+
+/// The groups hidden by archiving (#932): each archived group and every
+/// group inside one, by id.
+pub fn gone_groups(tree: &Tree) -> HashSet<String> {
+    let parent: BTreeMap<&str, Option<&str>> = tree.groups.iter().map(|g| (g.id.as_str(), g.parent.as_deref())).collect();
+    let archived: HashSet<&str> = tree.groups.iter().filter(|g| g.archived).map(|g| g.id.as_str()).collect();
+    let mut out = HashSet::new();
+    for g in &tree.groups {
+        // Parents are resolved, so the chain ends; the bound is belt and braces.
+        let mut at = Some(g.id.as_str());
+        for _ in 0..=tree.groups.len() {
+            let Some(id) = at else { break };
+            if archived.contains(id) {
+                out.insert(g.id.clone());
+                break;
+            }
+            at = parent.get(id).copied().flatten();
+        }
+    }
+    out
+}
+
+/// Whether a model with this entry is live: not archived itself, and not
+/// inside an archived group. What every count counts (#932).
+pub fn is_live(placed: Option<&Placed>, gone: &HashSet<String>) -> bool {
+    placed.is_none_or(|p| !p.archived && !p.group.as_ref().is_some_and(|g| gone.contains(g)))
 }
 
 /// Every group's parent as displayed, keyed by id (the first group with an
@@ -340,6 +396,8 @@ pub enum WriteError {
     Broken(String),
     /// The group named does not exist.
     NoGroup(String),
+    /// The model named has no file in this project (#932).
+    NoModel(String),
     /// The request itself is wrong.
     Invalid(String),
     Io(io::Error),
@@ -351,6 +409,7 @@ impl std::fmt::Display for WriteError {
             WriteError::Stale { .. } => write!(f, "{FILE} changed on disk since the page read it; nothing was written"),
             WriteError::Broken(e) => write!(f, "{e}; fix it by hand, nothing was written"),
             WriteError::NoGroup(id) => write!(f, "no group `{id}` in this project"),
+            WriteError::NoModel(path) => write!(f, "no model `{path}` in this project"),
             WriteError::Invalid(m) => write!(f, "{m}"),
             WriteError::Io(e) => write!(f, "writing {FILE}: {e}"),
         }
@@ -395,6 +454,77 @@ pub struct NewWanted {
     pub source: Option<String>,
     #[serde(default)]
     pub group: Option<String>,
+}
+
+/// What a flag write changes: the project itself, one group, or one model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Project,
+    Group(String),
+    /// A model's stem, repo-relative.
+    Model(String),
+}
+
+/// A flag write's change; an absent flag is left alone.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+pub struct Flags {
+    pub starred: Option<bool>,
+    pub archived: Option<bool>,
+}
+
+/// Stars or archives the project, a group or a model (#932). A model is
+/// flagged on its entry, which is written (at the top level) when it has
+/// none; an entry left carrying nothing (no group, name, note, flag or
+/// unknown key) is dropped, as an unlisted model is the same thing. `stems`
+/// are the project's models that have files: only those can be flagged.
+/// Nothing is moved or deleted on disk.
+pub fn set_flags(project_dir: &Path, base: &str, target: &Target, flags: Flags, stems: &HashSet<String>) -> Result<(), WriteError> {
+    if flags.starred.is_none() && flags.archived.is_none() {
+        return Err(WriteError::Invalid("name `starred` or `archived`".into()));
+    }
+    edit(project_dir, base, |file| {
+        let (starred, archived) = match target {
+            Target::Project => (&mut file.starred, &mut file.archived),
+            Target::Group(id) => {
+                let g = file.groups.iter_mut().find(|g| &g.id == id).ok_or_else(|| WriteError::NoGroup(id.clone()))?;
+                (&mut g.starred, &mut g.archived)
+            }
+            Target::Model(path) => {
+                if !stems.contains(path) {
+                    return Err(WriteError::NoModel(path.clone()));
+                }
+                let i = match file.models.iter().position(|m| &m.path == path) {
+                    Some(i) => i,
+                    None => {
+                        file.models.push(ModelEntry {
+                            path: path.clone(),
+                            group: None,
+                            name: None,
+                            note: None,
+                            starred: false,
+                            archived: false,
+                            extra: BTreeMap::new(),
+                        });
+                        file.models.len() - 1
+                    }
+                };
+                let m = &mut file.models[i];
+                (&mut m.starred, &mut m.archived)
+            }
+        };
+        if let Some(v) = flags.starred {
+            *starred = v;
+        }
+        if let Some(v) = flags.archived {
+            *archived = v;
+        }
+        if let Target::Model(path) = target {
+            file.models.retain(|m| {
+                &m.path != path || m.group.is_some() || m.name.is_some() || m.note.is_some() || m.starred || m.archived || !m.extra.is_empty()
+            });
+        }
+        Ok(())
+    })
 }
 
 /// Adds a group at the end of the array and returns its id. A new

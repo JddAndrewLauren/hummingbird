@@ -8,22 +8,28 @@
 // read is never a destination (the service refuses every write to it).
 // The picker lists every place in every project, the thing's own project
 // first, each project's top level and then its groups in outline order.
-import type { Library, Model, Project } from "./library";
+// A wanted model moves as a model does. A model in a loose folder belongs
+// to no project (`project` null), so every project's places are offered.
+import type { Library, Model, Project, Wanted } from "./library";
 import { buildTree, descend, pathTo, type Node, type Tree } from "./tree";
 
 /** What is being moved, and the project it is in now. */
 export type Thing =
   | { kind: "group"; project: string; id: string; name: string }
-  | { kind: "model"; project: string; path: string; name: string; group: string | null };
+  | { kind: "model"; project: string | null; path: string; name: string; group: string | null }
+  | { kind: "wanted"; project: string; id: string; name: string; group: string | null };
 
 export const groupThing = (project: Project, node: Node): Thing => ({ kind: "group", project: project.id, id: node.id!, name: node.name });
 export const modelThing = (project: Project, m: Model): Thing => ({ kind: "model", project: project.id, path: m.path, name: m.name, group: m.group });
+export const wantedThing = (project: Project, w: Wanted): Thing => ({ kind: "wanted", project: project.id, id: w.id, name: w.name, group: w.group });
+/** A model in a loose folder: in no project. */
+export const looseThing = (m: Model): Thing => ({ kind: "model", project: null, path: m.path, name: m.name, group: null });
 
 /** Whether `thing` may move to `dest` (a node of `tree`, `project`'s). */
 export function canMove(thing: Thing, project: Project, tree: Tree, dest: Node): boolean {
   if (project.tree.error) return false;
   if (thing.project !== project.id) return true;
-  if (thing.kind === "model") return (thing.group ?? null) !== dest.id;
+  if (thing.kind !== "group") return (thing.group ?? null) !== dest.id;
   const self = tree.byId.get(thing.id);
   if (!self) return false;
   if (pathTo(dest).includes(self)) return false;
@@ -65,6 +71,7 @@ export function destinations(library: Library, thing: Thing, query = ""): Place[
 
 /** Where `thing` is now, as the picker says it: `Herb planter › Self-watering`. */
 export function whereNow(library: Library, thing: Thing): string {
+  if (thing.project === null) return `a loose folder, ${thing.kind === "model" ? thing.path.slice(0, Math.max(0, thing.path.lastIndexOf("/"))) : ""}`;
   const project = library.projects.find((p) => p.id === thing.project);
   if (!project) return thing.project;
   const tree = buildTree(project);

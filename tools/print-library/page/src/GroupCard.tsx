@@ -1,10 +1,12 @@
 // A group as a card inside its parent (#929): a strip of up to four
 // thumbnails from the models below it, its kind's glyph, its name, the
 // iteration's state or the part's status, its description, and what it
-// holds. A superseded iteration is struck through. Clicking opens it.
-// Since #930 it can be carried onto another place, is a place to land, and
-// shows a Move button on hover.
-import { FolderInput } from "lucide-react";
+// holds. A superseded iteration is struck through. Clicking opens it. Since
+// #932 a starred group shows the star, an archived one is drawn dimmed, and
+// `acts` (star, archive and, since #930, Move) hangs on its corner. Since
+// #930 it can also be carried onto another place, and is a place to land.
+import type { ReactNode } from "react";
+import { StarMark, WithActs } from "./Acts";
 import { dragSource, dropTarget, type Drag } from "./drag";
 import { count } from "./format";
 import { KindIcon, StatePill } from "./kinds";
@@ -13,27 +15,16 @@ import { Thumb } from "./Thumb";
 import type { Thing } from "./move";
 import { childCounts, modelsBelow, type Node } from "./tree";
 
-export interface GroupCardProps {
-  node: Node;
-  href: string;
-  onOpen: (n: Node) => void;
-  /** Opens the Move picker for it (#930); absent, no Move button. */
-  onMove?: () => void;
-  drag?: Drag;
-  /** What it is, when carried. */
-  thing?: Thing;
-}
-
-export function GroupCard({ node, href, onOpen, onMove, drag, thing }: GroupCardProps) {
+export function GroupCard({ node, href, onOpen, acts, drag, thing }: { node: Node; href: string; onOpen: (n: Node) => void; acts?: ReactNode; drag?: Drag; thing?: Thing }) {
   const g = node.group!;
   const drawn = modelsBelow(node).filter((m) => m.preview).slice(0, 4);
   const holds = [...childCounts(node), node.models ? count(node.models, "model") : "no models"];
   if (node.total > node.models) holds.push(`${node.total - node.models} wanted`);
   const land = dropTarget(drag, node);
   return (
-    <div className="card-wrap">
+    <WithActs acts={acts} archived={node.archived}>
     <a
-      className={["card interactive group-card", g.state, land.className].filter(Boolean).join(" ")}
+      className={`card interactive group-card ${g.state ?? ""}${node.archived ? " arch" : ""}${land.className ? ` ${land.className}` : ""}`}
       href={href}
       data-group={g.id}
       {...(thing ? dragSource(drag, thing) : {})}
@@ -54,25 +45,17 @@ export function GroupCard({ node, href, onOpen, onMove, drag, thing }: GroupCard
       <div className="body">
         <div className="head">
           <KindIcon kind={node.kind} />
-          <h3>{g.name}</h3>
+          <h3>
+            <StarMark on={node.starred} />
+            {g.name}
+          </h3>
+          {node.archived && <span className="tag">archived</span>}
           {g.state ? <StatePill state={g.state} /> : g.status ? <StatusPill status={g.status} /> : null}
         </div>
         {g.note && <p className="clamp2">{g.note}</p>}
         <span className="hb-meta">{holds.join(" · ")}</span>
       </div>
     </a>
-    {onMove && <MoveButton name={g.name} onMove={onMove} />}
-    </div>
-  );
-}
-
-/** The Move button a card shows on hover or focus (#930). */
-export function MoveButton({ name, onMove }: { name: string; onMove: () => void }) {
-  return (
-    <span className="card-acts">
-      <button type="button" className="iconbtn sm" title="Move to…" aria-label={`Move ${name}`} data-move={name} onClick={onMove}>
-        <FolderInput size={15} aria-hidden />
-      </button>
-    </span>
+    </WithActs>
   );
 }

@@ -27,7 +27,8 @@ const project = (id: string, title: string, groups: Group[], models: Model[], er
   sources: [],
   tree: { revision: "r", error, groups, wanted: [], missing: [] },
 });
-const herb = project("herb", "Herb planter", [g("sw", "Self-watering", "design", null), g("pot", "Pot", "part", "sw")], [m("pot-90mm", "pot")]);
+const herb = { ...project("herb", "Herb planter", [g("sw", "Self-watering", "design", null), g("pot", "Pot", "part", "sw")], [m("pot-90mm", "pot")]) };
+herb.tree = { ...herb.tree, wanted: [{ id: "w1", name: "Wick clip", source: null, group: "pot" }] };
 const cable = project("cable", "Cable tidy", [g("clips", "Clips", "part", null)], []);
 const library: Library = { projects: [herb, cable], loose: [], notes: [] };
 const nothing = () => {};
@@ -50,11 +51,15 @@ describe("the project page", () => {
     );
   it("offers Move on every group card, model card and the open group's header, and makes them carriable", () => {
     const html = page(herb, "sw", true);
-    expect(html).toContain('aria-label="Move Pot"');
-    expect(html).toContain('data-move-group="sw"');
+    // Pot's card, and Self-watering's own header.
+    expect(html.match(/aria-label="Move this group"/g)).toHaveLength(2);
     expect(html).toMatch(/data-group="pot" draggable="true"/);
-    expect(page(herb, "pot", true)).toMatch(/data-model="projects\/p\/pot-90mm" draggable="true"/);
-    expect(page(herb, "pot", true)).toContain('aria-label="Move pot-90mm"');
+    const pot = page(herb, "pot", true);
+    expect(pot).toMatch(/data-model="projects\/p\/pot-90mm" draggable="true"/);
+    expect(pot).toContain('aria-label="Move this model"');
+    // The wanted model in Pot: Move, and carriable.
+    expect(pot).toContain('aria-label="Move this wanted model"');
+    expect(pot).toMatch(/data-wanted="w1" draggable="true"/);
   });
   it("offers none read-only, or when its file cannot be read", () => {
     expect(page(herb, "sw", false)).not.toContain("Move");

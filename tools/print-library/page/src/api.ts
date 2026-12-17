@@ -62,6 +62,14 @@ export function updateGroup(project: Project, id: string, patch: GroupPatch): Pr
   return send("PATCH", `${base(project)}/groups/${encodeURIComponent(id)}`, { revision: project.tree.revision, ...patch });
 }
 
+/** What a flag write names: the project itself, one group, or one model (#932). */
+export type FlagTarget = { group: string } | { model: string } | Record<string, never>;
+
+/** Stars or archives; an absent flag is left alone (#932). */
+export function setFlags(project: Project, target: FlagTarget, flags: { starred?: boolean; archived?: boolean }): Promise<Written> {
+  return send("PATCH", `${base(project)}/flags`, { revision: project.tree.revision, ...target, ...flags });
+}
+
 export interface NewWanted {
   name: string;
   source: string | null;
@@ -79,11 +87,13 @@ export interface Moved {
   ids: Record<string, string>;
 }
 
-/** Moves `thing` out of `from` to `group` (`null`: the top level) in `to`. */
-export function moveThing(from: Project, thing: Thing, to: Project, group: string | null): Promise<Moved> {
+/** Moves `thing` out of `from` (`null`: a loose model, in no project) to
+ * `group` (`null`: the top level) in `to`. Each revision is the one in the
+ * project as passed in. */
+export function moveThing(from: Project | null, thing: Thing, to: Project, group: string | null): Promise<Moved> {
   return send<Moved>("POST", "/api/move", {
-    from: { project: from.id, revision: from.tree.revision },
-    ...(thing.kind === "group" ? { group: thing.id } : { model: thing.path }),
+    ...(from ? { from: { project: from.id, revision: from.tree.revision } } : {}),
+    ...(thing.kind === "group" ? { group: thing.id } : thing.kind === "wanted" ? { wanted: thing.id } : { model: thing.path }),
     to: { project: to.id, revision: to.tree.revision, group },
   });
 }

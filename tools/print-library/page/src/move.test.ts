@@ -2,7 +2,7 @@
 // the fixture's nested one and a flat one.
 import { describe, expect, it } from "vitest";
 import type { Group, Library, Model, Project } from "./library";
-import { canMove, destinations, groupThing, modelThing, whereNow } from "./move";
+import { canMove, destinations, groupThing, looseThing, modelThing, wantedThing, whereNow } from "./move";
 import { buildTree } from "./tree";
 
 const g = (id: string, name: string, kind: string, parent: string | null): Group => ({ id, name, kind, parent, note: null, state: null, status: null });
@@ -67,6 +67,24 @@ describe("the Move picker", () => {
     expect(places).toContain("herb-planter:pot");
     // A top-level model is not offered the top level.
     expect(destinations(library, modelThing(herb, herb.models[1])).map(label)).not.toContain("herb-planter:");
+  });
+
+  it("offers a wanted model every group but the one it is in", () => {
+    const wick = wantedThing(herb, { id: "w1", name: "Wick clip", source: null, group: "pot" });
+    const places = destinations(library, wick).map(label);
+    expect(places).not.toContain("herb-planter:pot");
+    expect(places).toContain("herb-planter:v90");
+    expect(places).toContain("cable-tidy:clips");
+    expect(whereNow(library, wick)).toBe("Herb planter › Self-watering › Pot");
+  });
+
+  it("offers a loose model every project's places, and says it is loose", () => {
+    const cube = looseThing(model("misc/calibration", "cube-20mm", null));
+    const places = destinations(library, cube).map(label);
+    expect(places).toContain("herb-planter:");
+    expect(places).toContain("cable-tidy:clips");
+    expect(places).not.toContain("broken:");
+    expect(whereNow(library, cube)).toBe("a loose folder, misc/calibration");
   });
 
   it("says where the thing is now", () => {

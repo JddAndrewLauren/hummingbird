@@ -6,22 +6,32 @@
 // edited in place). Under either: its child groups as cards, sectioned by
 // kind with the kind's one-line meaning, then the files directly in it,
 // the wanted models (no file yet) and the entries whose file is gone.
-// Since #930 each group and model can be moved: a Move button on its card
-// (and in a group's header) opens the picker, and a card carried onto a row
-// of the outline or another group's card lands there (`drag.ts`).
+// Since #932 the project, each group and each model can be starred and
+// archived (`onFlag`): from the project's and a group's header and from
+// each card. Archived things are left out unless the Archived chip beside
+// the breadcrumbs shows them, dimmed (`flags.ts` decides the rest).
+// Since #930 each group, model and wanted model can be moved: a Move button
+// among a card's actions (and a group's header's) opens the picker, and a
+// card carried onto a row of the outline or another group's card lands
+// there (`drag.ts`).
 // Pure: it draws what it is given, so the tests render it without a server;
-// `onEdit` absent draws it read-only, `onMove` absent offers no move.
-import { BookOpen, ChevronRight, FilePlus2, FileX2, FolderInput } from "lucide-react";
+// `onEdit` absent draws it read-only, `onFlag` absent draws no star or
+// archive, and `onMove` absent offers no move.
+import { BookOpen, ChevronRight, FilePlus2, FileX2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { GroupPatch } from "./api";
+import type { ReactNode } from "react";
+import { Acts, ArchivedChip, MoveActs, WithActs } from "./Acts";
+import type { FlagTarget, GroupPatch } from "./api";
 import type { Drag } from "./drag";
+import { dragSource } from "./drag";
+import { archivedIn } from "./flags";
 import { Editable } from "./Editable";
 import { count } from "./format";
 import { GroupCard } from "./GroupCard";
 import { KindIcon, StatePill } from "./kinds";
 import type { Missing, Model, Project, Wanted } from "./library";
 import { ModelGrid } from "./ModelCard";
-import { canMove, groupThing, modelThing, type Thing } from "./move";
+import { canMove, groupThing, modelThing, wantedThing, type Thing } from "./move";
 import { Outline } from "./Outline";
 import { StatusPill } from "./ProjectCard";
 import { buildTree, KIND_WORDS, KINDS, nodeFor, PART_STATUSES, pathTo, type Node } from "./tree";
@@ -43,18 +53,30 @@ export interface ProjectPageProps {
   /** The page's URL for the write-up open in the reader, and opening it (#928). */
   readHref?: string;
   onRead?: () => void;
+  /** Stars or archives the project, a group or a model (#932); absent, no actions are drawn. */
+  onFlag?: (target: FlagTarget, flags: { starred?: boolean; archived?: boolean }) => void;
+  /** Whether archived things are shown, and switching it (#932). */
+  showArchived?: boolean;
+  onShowArchived?: () => void;
   /** Moves a group or a model to a group of this project (`null`: its top
    * level) (#930); with `onPickMove`, absent offers no move. */
   onMove?: (thing: Thing, dest: string | null) => void;
-  /** Opens the Move picker for a group or a model. */
+  /** Opens the Move picker for a group, a model or a wanted model. */
   onPickMove?: (thing: Thing) => void;
+}
+
+/** One thing's actions: star and archive (with `onFlag`) and Move (with
+ * `move`); nothing when neither is offered. */
+function actsOf(onFlag: ProjectPageProps["onFlag"], what: string, target: FlagTarget, x: { starred?: boolean; archived?: boolean }, move?: () => void): ReactNode {
+  if (!onFlag) return move ? <MoveActs what={what} onMove={move} /> : undefined;
+  return <Acts what={what} starred={!!x.starred} archived={!!x.archived} onStar={(starred) => onFlag(target, { starred })} onArchive={(archived) => onFlag(target, { archived })} onMove={move} />;
 }
 
 const nothing = () => {};
 const plain = (e: React.MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
 
-export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, notice = null, readHref, onRead, onMove, onPickMove }: ProjectPageProps) {
-  const tree = useMemo(() => buildTree(p), [p]);
+export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, notice = null, readHref, onRead, onFlag, showArchived = false, onShowArchived = nothing, onMove, onPickMove }: ProjectPageProps) {
+  const tree = useMemo(() => buildTree(p, showArchived), [p, showArchived]);
   const node = nodeFor(tree, group);
   const crumbs = pathTo(node);
   const [open, setOpen] = useState<Set<string>>(() => new Set(crumbs.map((n) => n.id ?? "")));
@@ -95,6 +117,7 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
 
   return (
     <div className="project-page" data-project-page={p.id}>
+      <div className="crumbs-row">
       <nav className="crumbs" aria-label="Breadcrumb">
         <a
           href={homeHref}
@@ -126,6 +149,8 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
           </span>
         ))}
       </nav>
+      <ArchivedChip count={archivedIn(p)} on={showArchived} onToggle={onShowArchived} />
+      </div>
       {notice && (
         <p className="notice" role="status">
           {notice}
@@ -140,18 +165,24 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
       <div className="split">
         <Outline root={tree.root} current={node} open={open} onToggle={toggle} href={hrefOf} onOpen={openNode} drag={drag} />
         <div className="level" data-level={node.id ?? ""}>
-          {node.group ? <GroupHead node={node} onEdit={onEdit} onMove={pickMove && (() => pickMove(groupThing(p, node)))} /> : <WriteupHead project={p} readHref={readHref} onRead={onRead} />}
-          <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} project={p} drag={drag} onPickMove={pickMove} />
+          {node.group ? (
+            <GroupHead node={node} onEdit={onEdit} acts={actsOf(onFlag, "group", { group: node.group.id }, node, pickMove && (() => pickMove(groupThing(p, node))))} />
+          ) : (
+            <WriteupHead project={p} readHref={readHref} onRead={onRead} acts={actsOf(onFlag, "project", {}, p.tree)} />
+          )}
+          <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} onFlag={onFlag} project={p} drag={drag} onPickMove={pickMove} />
         </div>
       </div>
     </div>
   );
 }
 
-function WriteupHead({ project: p, readHref, onRead }: { project: Project; readHref?: string; onRead?: () => void }) {
+function WriteupHead({ project: p, readHref, onRead, acts }: { project: Project; readHref?: string; onRead?: () => void; acts?: ReactNode }) {
   return (
     <section className="project-head">
       <div className="tags">
+        {acts}
+        {p.tree.archived && <span className="tag">archived</span>}
         <StatusPill status={p.status} />
         {p.tags.map((t) => (
           <span key={t} className="tag">
@@ -186,7 +217,7 @@ function WriteupHead({ project: p, readHref, onRead }: { project: Project; readH
 }
 
 /** A group's own header: everything on it is edited where it is shown. */
-function GroupHead({ node, onEdit, onMove }: { node: Node; onEdit?: ProjectPageProps["onEdit"]; onMove?: () => void }) {
+function GroupHead({ node, onEdit, acts }: { node: Node; onEdit?: ProjectPageProps["onEdit"]; acts?: ReactNode }) {
   const g = node.group!;
   const edit = onEdit ? (patch: GroupPatch) => onEdit(g.id, patch) : null;
   return (
@@ -224,12 +255,8 @@ function GroupHead({ node, onEdit, onMove }: { node: Node; onEdit?: ProjectPageP
             Make current
           </button>
         )}
-        {onMove && (
-          <button type="button" className="btn sm" onClick={onMove} title="Move this group, and everything in it, to another group or project" data-move-group={g.id}>
-            <FolderInput size={15} aria-hidden />
-            Move
-          </button>
-        )}
+        {node.gone && <span className="tag">{node.archived ? "archived" : "inside something archived"}</span>}
+        {acts}
       </div>
       {edit ? (
         <Editable label="Description" multiline className="muted note" value={g.note ?? ""} placeholder="Add a description" onSave={(note) => edit({ note })} />
@@ -246,13 +273,14 @@ interface LevelProps {
   onOpen: (n: Node) => void;
   modelHref: (m: Model) => string;
   onModel: (m: Model) => void;
+  onFlag?: ProjectPageProps["onFlag"];
   project: Project;
   drag?: Drag;
   onPickMove?: (thing: Thing) => void;
 }
 
 /** The open level's contents: child groups by kind, then its own files. */
-function Level({ node, hrefOf, onOpen, modelHref, onModel, project, drag, onPickMove }: LevelProps) {
+function Level({ node, hrefOf, onOpen, modelHref, onModel, onFlag, project, drag, onPickMove }: LevelProps) {
   const drawn = node.files.filter((m) => m.preview).length;
   const extra = node.wanted.length + node.missing.length;
   const fileWords = [
@@ -274,7 +302,7 @@ function Level({ node, hrefOf, onOpen, modelHref, onModel, project, drag, onPick
             </span>
             <div className="group-grid">
               {cs.map((c) => (
-                <GroupCard key={c.id} node={c} href={hrefOf(c)} onOpen={onOpen} drag={drag} thing={groupThing(project, c)} onMove={onPickMove && (() => onPickMove(groupThing(project, c)))} />
+                <GroupCard key={c.id} node={c} href={hrefOf(c)} onOpen={onOpen} drag={drag} thing={groupThing(project, c)} acts={actsOf(onFlag, "group", { group: c.id! }, c, onPickMove && (() => onPickMove(groupThing(project, c))))} />
               ))}
             </div>
           </section>
@@ -287,11 +315,25 @@ function Level({ node, hrefOf, onOpen, modelHref, onModel, project, drag, onPick
             <p className="empty">{node.id === null ? "No model files for this project in the synced model folder." : "Nothing in here yet. New adds a group or a model here."}</p>
           ) : (
             <>
-              {node.files.length > 0 && <ModelGrid models={node.files} hrefFor={modelHref} onOpen={onModel} drag={drag} thingOf={(m) => modelThing(project, m)} onMove={onPickMove && ((m) => onPickMove(modelThing(project, m)))} />}
+              {node.files.length > 0 && (
+                <ModelGrid
+                  models={node.files}
+                  hrefFor={modelHref}
+                  onOpen={onModel}
+                  drag={drag}
+                  thingOf={(m) => modelThing(project, m)}
+                  actsFor={(m) => actsOf(onFlag, "model", { model: m.path }, m, onPickMove && (() => onPickMove(modelThing(project, m))))}
+                />
+              )}
               {extra > 0 && (
                 <div className="models">
                   {node.wanted.map((w) => (
-                    <WantedCard key={w.id} wanted={w} />
+                    <WantedCard
+                      key={w.id}
+                      wanted={w}
+                      acts={onPickMove && <MoveActs what="wanted model" onMove={() => onPickMove(wantedThing(project, w))} />}
+                      carry={dragSource(drag, wantedThing(project, w))}
+                    />
                   ))}
                   {node.missing.map((m) => (
                     <MissingCard key={m.path} missing={m} />
@@ -306,9 +348,10 @@ function Level({ node, hrefOf, onOpen, modelHref, onModel, project, drag, onPick
   );
 }
 
-function WantedCard({ wanted: w }: { wanted: Wanted }) {
+function WantedCard({ wanted: w, acts, carry }: { wanted: Wanted; acts?: ReactNode; carry?: object }) {
   return (
-    <div className="card model-card wanted" data-wanted={w.id}>
+    <WithActs acts={acts}>
+    <div className="card model-card wanted" data-wanted={w.id} {...carry}>
       <div className="thumb">
         <div className="none">
           <FilePlus2 size={24} aria-hidden />
@@ -326,6 +369,7 @@ function WantedCard({ wanted: w }: { wanted: Wanted }) {
         )}
       </div>
     </div>
+    </WithActs>
   );
 }
 

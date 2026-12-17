@@ -276,3 +276,65 @@ fn bad_move_requests_are_refused() {
     assert_eq!(r.status, 403);
     assert_eq!(handle(&lib.site, "GET", "/api/move", HOST, None).status, 405);
 }
+
+#[test]
+fn a_wanted_model_moves_within_its_project_and_to_another() {
+    let lib = Lib::new();
+    let before = lib.yaml("herb-planter");
+    // The wick clip, wanted in Wick holder, to the Reservoir part.
+    let (status, json) = lib.mv("herb-planter", ("wanted", "w4wc13"), "herb-planter", Some("g4rs07"));
+    assert_eq!(status, 200, "{json}");
+    let mut expected = before.clone();
+    expected.wanted.iter_mut().find(|w| w.id == "w4wc13").unwrap().group = Some("g4rs07".into());
+    assert_eq!(lib.yaml("herb-planter"), expected, "only its group changed");
+    // Where it already is: refused, nothing written.
+    let (status, _) = lib.mv("herb-planter", ("wanted", "w4wc13"), "herb-planter", Some("g4rs07"));
+    assert_eq!(status, 422);
+
+    // To another project whose file already uses its id: carried, a fresh id.
+    fs::write(lib.file("cable-tidy"), "version: 1\ngroups:\n  - {id: w4wc13, name: Clips, kind: part}\n").unwrap();
+    let (status, json) = lib.mv("herb-planter", ("wanted", "w4wc13"), "cable-tidy", Some("w4wc13"));
+    assert_eq!(status, 200, "{json}");
+    let fresh = json["ids"]["w4wc13"].as_str().unwrap();
+    assert_ne!(fresh, "w4wc13");
+    assert!(lib.yaml("herb-planter").wanted.is_empty());
+    let cable = lib.yaml("cable-tidy");
+    let w = cable.wanted.iter().find(|w| w.id == fresh).unwrap();
+    assert_eq!((w.name.as_str(), w.source.as_deref(), w.group.as_deref()), ("Wick clip", Some("https://example.com/wick-clip"), Some("w4wc13")));
+    // The scan shows it there.
+    assert_eq!(lib.project("cable-tidy")["tree"]["wanted"][0]["id"], fresh);
+
+    // One that is not there.
+    let (status, _) = lib.mv("herb-planter", ("wanted", "nope"), "herb-planter", None);
+    assert_eq!(status, 422);
+}
+
+#[test]
+fn a_loose_model_moves_into_a_projects_group_and_is_no_longer_loose() {
+    let lib = Lib::new();
+    let models_before = snapshot(&lib.site.models);
+    let stem = "misc/calibration/cube-20mm";
+    let loose = |lib: &Lib| -> Vec<String> {
+        let r = handle(&lib.site, "GET", "/api/projects", HOST, None);
+        let json: Value = serde_json::from_slice(&r.body).unwrap();
+        json["loose"].as_array().unwrap().iter().flat_map(|f| f["models"].as_array().unwrap().iter().map(|m| m["path"].as_str().unwrap().to_string())).collect()
+    };
+    assert!(loose(&lib).contains(&stem.to_string()));
+    let herb_rev = lib.revision("herb-planter");
+    let (status, json) = lib.post(json!({ "model": stem, "to": { "project": "herb-planter", "revision": herb_rev, "group": "g4pl02" } }));
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(model(&lib.project("herb-planter"), stem).unwrap()["group"], "g4pl02");
+    assert!(!loose(&lib).contains(&stem.to_string()));
+    assert_eq!(snapshot(&lib.site.models), models_before, "the file never moves");
+
+    // A model in a project names its project; without one it is refused.
+    let rev = lib.revision("herb-planter");
+    let (status, _) = lib.post(json!({ "model": POT_90, "to": { "project": "herb-planter", "revision": rev, "group": null } }));
+    assert_eq!(status, 422);
+    // A model in a `projects/<x>` folder with no write-up is loose too.
+    let rev = lib.revision("cable-tidy");
+    let (status, json) = lib.post(json!({ "model": "projects/retired-hook/hook-old", "to": { "project": "cable-tidy", "revision": rev, "group": null } }));
+    assert_eq!(status, 200, "{json}");
+    assert!(model(&lib.project("cable-tidy"), "projects/retired-hook/hook-old").is_some());
+}

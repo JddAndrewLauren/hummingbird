@@ -1,27 +1,26 @@
 // One model on a project page or in a loose folder (#927): its thumbnail,
-// its name and its formats. Clicking it opens the viewer. Since #930 a
-// project's model can be carried onto a group, and shows a Move button on
-// hover.
-import type { Drag } from "./drag";
-import { dragSource } from "./drag";
-import { MoveButton } from "./GroupCard";
+// its name and its formats. Clicking it opens the viewer. Since #932 a
+// starred model shows the star, an archived one is drawn dimmed, and
+// `acts` (star, archive and, since #930, Move) hangs on its corner. Since
+// #930 a project's model can be carried onto a group.
+import type { ReactNode } from "react";
+import { StarMark, WithActs } from "./Acts";
+import { dragSource, type Drag } from "./drag";
 import { formatList, type Model } from "./library";
 import type { Thing } from "./move";
 import { Thumb } from "./Thumb";
 
-export interface MoveProps {
-  /** Opens the Move picker for a model; absent, no Move button. */
-  onMove?: (m: Model) => void;
+export interface DragProps {
   drag?: Drag;
-  /** What a model is, when carried. */
+  /** What a model is, when carried (#930). */
   thingOf?: (m: Model) => Thing;
 }
 
-export function ModelCard({ model, href, onOpen, onMove, drag, thingOf }: { model: Model; href: string; onOpen: (model: Model) => void } & MoveProps) {
+export function ModelCard({ model, href, onOpen, acts, drag, thingOf }: { model: Model; href: string; onOpen: (model: Model) => void; acts?: ReactNode } & DragProps) {
   return (
-    <div className="card-wrap">
+    <WithActs acts={acts} archived={model.archived}>
     <a
-      className="card interactive model-card"
+      className={`card interactive model-card${model.archived ? " arch" : ""}`}
       href={href}
       data-model={model.path}
       {...(thingOf ? dragSource(drag, thingOf(model)) : {})}
@@ -33,20 +32,25 @@ export function ModelCard({ model, href, onOpen, onMove, drag, thingOf }: { mode
     >
       <Thumb model={model} />
       <div className="info">
-        <div className="name">{model.name}</div>
-        <div className="hb-meta">{formatList(model)}</div>
+        <div className="name">
+          <StarMark on={model.starred} />
+          {model.name}
+        </div>
+        <div className="hb-meta">
+          {model.archived ? "archived · " : ""}
+          {formatList(model)}
+        </div>
       </div>
     </a>
-    {onMove && <MoveButton name={model.name} onMove={() => onMove(model)} />}
-    </div>
+    </WithActs>
   );
 }
 
-export function ModelGrid({ models, hrefFor, onOpen, ...move }: { models: readonly Model[]; hrefFor: (m: Model) => string; onOpen: (m: Model) => void } & MoveProps) {
+export function ModelGrid({ models, hrefFor, onOpen, actsFor, ...carry }: { models: readonly Model[]; hrefFor: (m: Model) => string; onOpen: (m: Model) => void; actsFor?: (m: Model) => ReactNode } & DragProps) {
   return (
     <div className="models">
       {models.map((m) => (
-        <ModelCard key={m.path} model={m} href={hrefFor(m)} onOpen={onOpen} {...move} />
+        <ModelCard key={m.path} model={m} href={hrefFor(m)} onOpen={onOpen} acts={actsFor?.(m)} {...carry} />
       ))}
     </div>
   );

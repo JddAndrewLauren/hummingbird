@@ -10,7 +10,7 @@
 //! - it refuses (403) any request that could write (anything but `GET`,
 //!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
-//! It writes nothing but each project's `library.yaml` (#929, #930), and holds no
+//! It writes nothing but each project's `library.yaml` (#929, #930, #932), and holds no
 //! hummingbird token and never calls the authority.
 //!
 //! Routes:
@@ -32,17 +32,23 @@
 //!   - `POST /api/projects/<id>/groups` `{revision, name, kind, parent?, note?}`;
 //!   - `PATCH /api/projects/<id>/groups/<group>` `{revision, name?, note?,
 //!     kind?, status?, state?}`;
-//!   - `POST /api/projects/<id>/wanted` `{revision, name, source?, group?}`.
+//!   - `POST /api/projects/<id>/wanted` `{revision, name, source?, group?}`;
+//!   - `PATCH /api/projects/<id>/flags` `{revision, group? | model?,
+//!     starred?, archived?}` (#932): stars or archives the project itself,
+//!     or the group or model (a stem) named; 404 for a model with no file in
+//!     the project.
 //!
 //!   409 when the file changed on disk since that revision, or cannot be
 //!   read (nothing is written either way: the page reloads); 404 for a
 //!   project or group that is not there; 422 for a request that is wrong;
 //!   413 for a body over [`MAX_BODY`].
-//! - `POST /api/move` (#930) `{from: {project, revision}, group | model,
-//!   to: {project, revision?, group}}`: moves a group or a model to a group
+//! - `POST /api/move` (#930) `{from: {project, revision}, group | model |
+//!   wanted, to: {project, revision?, group}}`: moves a group, a model or a
+//!   wanted model to a group
 //!   (or a project's top level, `group` null), in the same project or
 //!   another, by `crate::moves`'s rules; `to.revision` is needed only for
-//!   another project. Answers `{"projects": [...], "ids": {old: new}}`: each
+//!   another project. A loose model names no `from`. A move that failed half
+//!   way and could not be undone answers 500 saying which file holds it. Answers `{"projects": [...], "ids": {old: new}}`: each
 //!   project written, scanned afresh, and each moved group's id (a new one
 //!   where the destination already used it). The statuses are the group
 //!   writes'.
@@ -165,6 +171,17 @@ struct Based<T> {
     change: T,
 }
 
+/// A flag write's body after its revision: what it names, and the flags.
+#[derive(serde::Deserialize)]
+struct FlagWrite {
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(flatten)]
+    flags: groups::Flags,
+}
+
 /// The group writes, `rest` being the path after `/api/projects/`.
 fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
     let parts: Vec<&str> = rest.split('/').collect();
@@ -172,7 +189,8 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         ("POST", [_, "groups"]) => "group",
         ("PATCH", [_, "groups", _]) => "patch",
         ("POST", [_, "wanted"]) => "wanted",
-        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"]) => return Reply::text(405, "method not allowed"),
+        ("PATCH", [_, "flags"]) => "flags",
+        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"] | [_, "flags"]) => return Reply::text(405, "method not allowed"),
         _ => return Reply::text(404, "no such route"),
     };
     let Some(id) = percent_decode(parts[0]).filter(|id| scan::is_project_id(id)) else {
@@ -191,6 +209,23 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
     let made = match route {
         "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(Some)),
         "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(Some)),
+        "flags" => match parse::<FlagWrite>(body) {
+            Err(reply) => Err(reply),
+            Ok(b) => {
+                let target = match (b.change.group, b.change.model) {
+                    (Some(_), Some(_)) => return Reply::text(422, "the request body is wrong: name a group or a model, not both"),
+                    (Some(g), None) => groups::Target::Group(g),
+                    (None, Some(m)) => groups::Target::Model(m),
+                    (None, None) => groups::Target::Project,
+                };
+                let stems = match scan::project(&site.main_clone, &site.models, &id) {
+                    Ok(Some(p)) => p.models.into_iter().map(|m| m.path).collect(),
+                    Ok(None) => return Reply::text(404, "no such project"),
+                    Err(e) => return Reply::text(500, &format!("scan failed: {e}")),
+                };
+                Ok(groups::set_flags(&dir, &b.revision, &target, b.change.flags, &stems).map(|()| None))
+            }
+        },
         _ => {
             let Some(group) = percent_decode(parts[2]) else { return Reply::text(404, "no such group") };
             parse::<groups::GroupPatch>(body).map(|b| groups::update_group(&dir, &b.revision, &group, b.change).map(|()| None))
@@ -202,7 +237,7 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         Ok(Err(e)) => {
             let status = match e {
                 groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
-                groups::WriteError::NoGroup(_) => 404,
+                groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) => 404,
                 groups::WriteError::Invalid(_) => 422,
                 groups::WriteError::Io(_) => 500,
             };
@@ -215,7 +250,7 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
             if let Some(made) = made {
                 json["id"] = made.into();
             }
-            Reply { status: if route == "patch" { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
+            Reply { status: if matches!(route, "patch" | "flags") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
         }
         Ok(None) => Reply::text(404, "no such project"),
         Err(e) => Reply::text(500, &format!("scan failed: {e}")),
@@ -235,6 +270,8 @@ fn move_write(site: &Site, body: &[u8]) -> Reply {
         Ok(m) => m,
         Err(moves::MoveError::NoProject(id)) => return Reply::text(404, &format!("no project `{id}` in the notebook")),
         Err(moves::MoveError::Write(e)) => return Reply::text(write_status(&e), &e.to_string()),
+        // Half written and not undone: never an ordinary failure (#930 review).
+        Err(e @ moves::MoveError::Torn { .. }) => return Reply::text(500, &format!("not saved, and not undone: {e}")),
     };
     let mut projects = Vec::new();
     for id in &moved.projects {
@@ -252,7 +289,7 @@ fn move_write(site: &Site, body: &[u8]) -> Reply {
 fn write_status(e: &groups::WriteError) -> u16 {
     match e {
         groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
-        groups::WriteError::NoGroup(_) => 404,
+        groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) => 404,
         groups::WriteError::Invalid(_) => 422,
         groups::WriteError::Io(_) => 500,
     }
