@@ -25,9 +25,13 @@
 //!   change that counts).
 //!
 //! **The app's own writes.** A write made from the page changes files too,
-//! so it is followed by a notice like any other. The page drops a refetch
-//! whose answer is byte-for-byte the one it already shows (`page/src/live.ts`),
-//! so that notice never draws a second time.
+//! so it is followed by a notice like any other, and the page refetches and
+//! draws again. That draw shows what the write's own answer already put on
+//! the page, so nothing visible moves (`page/src/live.ts` says why).
+//!
+//! **Long runs.** A run of changes longer than [`CAP`] (a large gather, a
+//! slow checkout) sends a notice every [`CAP`] while it lasts, not one in
+//! total, so the page shows progress.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};

@@ -181,8 +181,8 @@ export function App() {
       throw e;
     }
   };
-  const editGroup = async (id: string, patch: GroupPatch) => {
-    if (project) await write(() => updateGroup(project, id, patch));
+  const editGroup = async (id: string, patch: GroupPatch, revision?: string) => {
+    if (project) await write(() => updateGroup(project, id, patch, revision));
   };
   const add = async (r: NewRequest) => {
     if (!project) return;

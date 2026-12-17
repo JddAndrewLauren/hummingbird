@@ -9,15 +9,21 @@
 // its own state, the page is never swapped for a loading line, and nothing
 // is remounted, so scroll, open sheets, focus, typed text and the caret all
 // stay. A component that keeps a draft must keep it in its own state and
-// not reset it when its props change identity: a changed file under an open
-// edit is the save's to report (the safe-write refusal), not the redraw's.
+// not reset it when its props change identity. A changed file under an open
+// edit is the save's to report (the safe-write refusal), not the redraw's:
+// so an edit saves against the revision it was opened on, never the one a
+// redraw brought (`Editable`'s `base`).
 //
 // Two rules keep redraws to one per change:
 // - one refetch at a time; notices that arrive during it ask for exactly
 //   one more after it, however many there were;
-// - an answer byte-for-byte equal to the one on the page is dropped, so the
-//   notice that follows the page's own write, or a change the scan does not
-//   show, draws nothing.
+// - an answer byte-for-byte equal to the last one fetched is dropped, so a
+//   change the scan does not show draws nothing.
+//
+// The page's own writes are not deduplicated here: a write swaps its answer
+// in without passing through this refresher, so the notice that follows it
+// refetches and draws again. That second draw shows what is already shown
+// (same values, same nodes), so nothing visible moves.
 
 /** The part of `EventSource` this file uses, so tests can stand one in. */
 export interface ChangeSource {
