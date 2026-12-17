@@ -214,7 +214,8 @@ through, and "Clear printed" removes the printed rows. A printable model's
 card and its viewer carry "Add to queue" (once queued it says so, and adds
 one more); a group's page, and a project's top level, carry "Queue all N"
 for the printable models below it that are not queued, superseded
-iterations skipped. Project and group cards say how many of theirs are in
+iterations and anything archived skipped. A row belongs to the project
+whose scan lists its model, else the one its path names. Project and group cards say how many of theirs are in
 the queue. The header's printer button opens and closes the panel (kept in
 the browser); closed, it shows how many prints are left.
 

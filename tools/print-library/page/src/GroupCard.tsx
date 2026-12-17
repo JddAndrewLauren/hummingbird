@@ -50,7 +50,7 @@ export function GroupCard({ node, href, onOpen, acts }: { node: Node; href: stri
         </div>
         {g.note && <p className="clamp2">{g.note}</p>}
         <span className="hb-meta">{holds.join(" · ")}</span>
-        <InQueue models={modelsBelow(node)} />
+        <InQueue models={modelsBelow(node).filter((m) => !m.archived)} />
       </div>
     </a>
     </WithActs>

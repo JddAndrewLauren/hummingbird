@@ -87,9 +87,14 @@ export function queuedAmong(rows: readonly Row[], models: readonly Model[]): num
 }
 
 /** What "Queue all" at `node` adds: the printable models below it that are
- * not queued, skipping anything inside a superseded iteration. */
+ * not queued, skipping anything inside a superseded iteration and anything
+ * archived or inside something archived (#932), even while the Archived
+ * chip shows them. */
 export function queueAll(tree: Tree, node: Node, rows: readonly Row[]): Model[] {
-  return modelsBelow(node).filter((m) => isPrintable(m) && !rowFor(rows, m.path) && !superseded(m.group ? (tree.byId.get(m.group) ?? tree.root) : tree.root));
+  return modelsBelow(node).filter((m) => {
+    const at = (m.group && tree.byId.get(m.group)) || tree.root;
+    return isPrintable(m) && !rowFor(rows, m.path) && !m.archived && !at.gone && !superseded(at);
+  });
 }
 
 /** One row as the panel draws it, with where its model sits. */
@@ -123,24 +128,30 @@ const rank = (r: PanelRow) => RANK[r.row.state] ?? 1;
 
 /**
  * The panel's rows, grouped by project (in the order each first appears in
- * the queue) and sub-headed by the model's top-level group. A row whose
- * model sits in no project goes under its folder; one whose file is gone
- * under the project its path names, in the group its `library.yaml` entry
- * names (else that project's top level).
+ * the queue) and sub-headed by the model's top-level group. A row goes
+ * to the project whose scan lists its model (or, its file gone, whose
+ * `library.yaml` lists it, in the group the entry names), else to the
+ * project its path names, at that project's top level; one in no project
+ * goes under its folder.
  */
 export function panelGroups(library: Library, trees: (p: Project) => Tree, rows: readonly Row[]): PanelGroup[] {
   const groups = new Map<string, PanelGroup>();
   rows.forEach((row, index) => {
     const name = row.model.slice(row.model.lastIndexOf("/") + 1);
+    // The project whose scan lists the model owns the row (a model can be
+    // placed in a project other than the one its folder names); only a row
+    // no project lists falls back to the project its path names.
     let project: Project | null = null;
     let model: Model | null = null;
     for (const p of library.projects) {
       model = p.models.find((m) => m.path === row.model) ?? null;
-      if (model || row.model.startsWith(`${p.path}/`)) {
+      if (model) {
         project = p;
         break;
       }
     }
+    if (!project) project = library.projects.find((p) => p.tree.missing.some((m) => m.path === row.model)) ?? null;
+    if (!project) project = library.projects.find((p) => row.model.startsWith(`${p.path}/`)) ?? null;
     if (!project && !row.missing) model = library.loose.flatMap((f) => f.models).find((m) => m.path === row.model) ?? null;
     const folder = row.model.includes("/") ? row.model.slice(0, row.model.lastIndexOf("/")) : "";
     const key = project ? project.id : folder;

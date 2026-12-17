@@ -241,7 +241,7 @@ export function App() {
       throw e;
     }
   };
-  const quiet = (p: Promise<void>) => void p.catch(() => {});
+  const quiet = (p: Promise<void>): Promise<void> => p.catch(() => {});
   const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, add: (models) => queueWrite((q) => addToQueue(q, models)) } : null;
   const trees = useMemo(() => {
     const cache = new WeakMap<Project, Tree>();
@@ -375,7 +375,7 @@ export function App() {
           onFold={fold}
           onChange={queue.error ? undefined : (i, change) => quiet(queueWrite((q) => changeRow(q, i, change)))}
           onRemove={queue.error ? undefined : (i) => quiet(queueWrite((q) => removeRow(q, i)))}
-          onClear={queue.error ? undefined : () => quiet(queueWrite(clearPrinted))}
+          onClear={queue.error ? undefined : () => void quiet(queueWrite(clearPrinted))}
           projectHref={(p, group) => href({ project: p.id, group, model: null })}
           onProject={(p, group) => go({ project: p.id, group, model: null })}
           onModel={openModel}

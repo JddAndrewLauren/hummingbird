@@ -109,6 +109,20 @@ describe("the queue's reading", () => {
     expect(queueAll(tree, nodeFor(tree, "sw"), []).map((m) => m.name)).toEqual(["pot-90mm", "pot-110mm", "drip-tray-v2"]);
   });
 
+  it("skips archived models and models inside an archived group, even while archived things are shown", () => {
+    const archivedHerb: Project = {
+      ...herb,
+      models: herb.models.map((m) => (m.name === "pot-110mm" ? { ...m, archived: true } : m)),
+      tree: { ...herb.tree, groups: herb.tree.groups.map((x) => (x.id === "tray" ? { ...x, archived: true } : x)) },
+    };
+    for (const shown of [false, true]) {
+      const tree = buildTree(archivedHerb, shown);
+      expect(queueAll(tree, nodeFor(tree, "sw"), []).map((m) => m.name)).toEqual(["pot-90mm"]);
+      // Queue all on the archived group itself adds nothing.
+      expect(queueAll(tree, nodeFor(tree, "tray"), [])).toEqual([]);
+    }
+  });
+
   it("groups rows by project, sub-heads them by top-level group, printing first and printed last", () => {
     const groups = panelGroups(library, trees, rows);
     expect(groups.map((x) => x.key)).toEqual(["herb-planter", "cable-tidy"]);
@@ -128,6 +142,14 @@ describe("the queue's reading", () => {
     expect(c.subs.map((s) => s.rows.map((r) => r.name))).toEqual([["clip"]]);
   });
 
+  it("gives a row to the project whose scan lists its model, before the one its path names", () => {
+    const moved = model("clip", null, ["stl"], "projects/cable-tidy");
+    const owner = { ...herb, models: [...herb.models, moved] };
+    const without = { ...cable, models: [] };
+    const [g] = panelGroups({ ...library, projects: [without, owner] }, trees, [row("projects/cable-tidy/clip")]);
+    expect(g.key).toBe("herb-planter");
+  });
+
   it("puts a loose folder's model under its folder", () => {
     const [f] = panelGroups(library, trees, [row("misc/cube")]);
     expect([f.key, f.title, f.project, f.subs[0].rows[0].model?.name]).toEqual(["misc", "misc", null, "cube"]);
@@ -142,8 +164,8 @@ const panel = (folded: string[] = [], q: Queue = queue) =>
       trees={trees}
       folded={new Set(folded)}
       onFold={() => {}}
-      onChange={() => {}}
-      onRemove={() => {}}
+      onChange={async () => {}}
+      onRemove={async () => {}}
       onClear={() => {}}
       projectHref={(p, group) => `?project=${p.id}${group ? `&group=${group}` : ""}`}
       onProject={() => {}}
@@ -224,4 +246,5 @@ describe("the queue on the cards", () => {
     expect(page("sw", rows)).not.toContain("Queue all");
     expect(page(null, rows)).toContain("Queue all 2");
   });
+
 });

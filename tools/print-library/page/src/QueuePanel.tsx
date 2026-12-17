@@ -4,10 +4,12 @@
 // its path, a quantity stepper, its state (a click cycles queued, printing,
 // printed) and remove. Printing sorts first and printed last, struck
 // through; "Clear printed" removes the printed rows. A row whose model file
-// is gone is kept and says so.
+// is gone is kept and says so. While a row's write is in flight its
+// controls are disabled, so a second click cannot race the first.
 // Pure: it draws what it is given; the folded groups are the caller's, so
 // they stay folded while the queue is written and redrawn.
 import { ChevronDown, ChevronRight, FileX2, Minus, Plus, X } from "lucide-react";
+import { useState } from "react";
 import { KindIcon } from "./kinds";
 import type { Library, Model, Project } from "./library";
 import { StatusPill } from "./ProjectCard";
@@ -24,8 +26,9 @@ export interface QueuePanelProps {
   folded: ReadonlySet<string>;
   onFold: (key: string) => void;
   /** Absent, nothing is editable (the file cannot be read). */
-  onChange?: (index: number, change: { qty?: number; state?: State }) => void;
-  onRemove?: (index: number) => void;
+  /** Each resolves once its write has landed or been refused. */
+  onChange?: (index: number, change: { qty?: number; state?: State }) => Promise<void>;
+  onRemove?: (index: number) => Promise<void>;
   onClear?: () => void;
   projectHref: (p: Project, group: string | null) => string;
   onProject: (p: Project, group: string | null) => void;
@@ -111,6 +114,13 @@ export function QueuePanel({ library, queue, trees, folded, onFold, onChange, on
 
 function QueueRow({ r, onChange, onRemove, onModel }: { r: PanelRow; onChange?: QueuePanelProps["onChange"]; onRemove?: QueuePanelProps["onRemove"]; onModel: (m: Model) => void }) {
   const { row, model, index } = r;
+  const [busy, setBusy] = useState(false);
+  const run = (write: () => Promise<void>) => {
+    setBusy(true);
+    write().finally(() => setBusy(false));
+  };
+  const change = onChange && !busy ? (c: { qty?: number; state?: State }) => run(() => onChange(index, c)) : null;
+  const remove = onRemove && !busy ? () => run(() => onRemove(index)) : null;
   const sub = row.missing ? "file is gone — kept in queue.yaml" : r.rest.join(" › ") || (model ? model.formats.map((f) => f.ext.toUpperCase()).join(" · ") : "");
   return (
     <div className={`q-row ${row.state}${row.missing ? " missing" : ""}`} data-queue-row={row.model} data-state={row.state}>
@@ -130,18 +140,18 @@ function QueueRow({ r, onChange, onRemove, onModel }: { r: PanelRow; onChange?: 
         {sub}
       </span>
       <div className="qty" role="group" aria-label="Quantity">
-        <button type="button" disabled={!onChange || row.qty <= 1} onClick={() => onChange?.(index, { qty: row.qty - 1 })} title="One fewer" aria-label="One fewer">
+        <button type="button" disabled={!change || row.qty <= 1} onClick={() => change?.({ qty: row.qty - 1 })} title="One fewer" aria-label="One fewer">
           <Minus size={13} aria-hidden />
         </button>
         <b data-qty>{row.qty}</b>
-        <button type="button" disabled={!onChange} onClick={() => onChange?.(index, { qty: row.qty + 1 })} title="One more" aria-label="One more">
+        <button type="button" disabled={!change} onClick={() => change?.({ qty: row.qty + 1 })} title="One more" aria-label="One more">
           <Plus size={13} aria-hidden />
         </button>
       </div>
-      <button type="button" className={`pill qs-${row.state}`} disabled={!onChange} onClick={() => onChange?.(index, { state: nextState(row.state) })} title="Queued, printing, printed">
+      <button type="button" className={`pill qs-${row.state}`} disabled={!change} onClick={() => change?.({ state: nextState(row.state) })} title="Queued, printing, printed">
         {row.state}
       </button>
-      <button type="button" className="iconbtn sm" disabled={!onRemove} onClick={() => onRemove?.(index)} title="Remove" aria-label={`Remove ${r.name}`}>
+      <button type="button" className="iconbtn sm" disabled={!remove} onClick={() => remove?.()} title="Remove" aria-label={`Remove ${r.name}`}>
         <X size={14} aria-hidden />
       </button>
     </div>

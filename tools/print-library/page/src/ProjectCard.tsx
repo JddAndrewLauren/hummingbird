@@ -103,7 +103,7 @@ export function ProjectCard({ project: p, now, href, onOpen, acts }: ProjectCard
           {ago(p.changed, now)}
         </span>
       </div>
-      <InQueue models={p.models} />
+      <InQueue models={liveModels(p)} />
       </div>
     </a>
     </WithActs>
