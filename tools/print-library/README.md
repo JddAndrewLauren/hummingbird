@@ -167,6 +167,14 @@ The routes:
   resolves outside the folder is refused with 403. Sources in the main
   clone are named on the page, never served.
 
+- `GET /api/events`: the change stream (#935), server-sent events. The
+  service watches the main clone and the synced model folder and sends one
+  `change` event per run of changes (a checkout or a gather run is one), so
+  an open page refetches the scan and redraws in place: same project, same
+  scroll, same open sheet, nothing typed lost. Git's own folder and editor
+  temp files never count (`service/src/watch.rs`); a refetch that answers
+  what the page already shows draws nothing (`page/src/live.ts`).
+
 The page's design tokens (`page/src/design/tokens/`) and webfonts
 (`page/public/fonts/`) are byte-for-byte copies of client/web's, made by
 `pnpm copy-design`; `page/src/design/drift.test.ts` fails when they drift.

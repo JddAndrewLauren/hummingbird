@@ -17,3 +17,4 @@ tiny_http = "0.12"
 # Also a runtime dependency: `print-library demo` builds its fixture copy in a
 # fresh temp folder.
 tempfile = "3"
+notify = "9"

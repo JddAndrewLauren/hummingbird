@@ -5,10 +5,15 @@
 // and the breadcrumb all return; the order is kept there too (`?order=`).
 // Closing the viewer goes back to the entry beneath it, so the page under
 // the sheet is exactly where it was.
+//
+// Outside edits redraw the page in place (#935, `live.ts`): each change
+// notice refetches the scan and replaces `library` and nothing else, so the
+// route, scroll, open sheets and anything being typed stay where they are.
 import { useCallback, useEffect, useState } from "react";
 import { count } from "./format";
 import { Header } from "./Header";
-import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
+import { findModel, type Library, type Model, type Project } from "./library";
+import { createRefresher, fetchScanText, watchChanges } from "./live";
 import { isOrder, type Order } from "./order";
 import { ProjectPage } from "./ProjectPage";
 import { parseRoute, routeHref, type Route } from "./route";
@@ -32,7 +37,16 @@ export function App() {
   const [route, setRoute] = useState<Route>(() => parseRoute(location.search));
 
   useEffect(() => {
-    fetchLibrary().then(setLibrary, (e: Error) => setError(e.message));
+    const refresh = createRefresher(
+      fetchScanText,
+      (text) => {
+        setLibrary(JSON.parse(text) as Library);
+        setError(null);
+      },
+      (e) => setError(e.message),
+    );
+    void refresh();
+    return watchChanges(() => void refresh());
   }, []);
   useEffect(() => applyTheme(theme, false), [theme]);
   useEffect(() => {
