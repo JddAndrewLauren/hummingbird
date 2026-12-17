@@ -1,0 +1,17 @@
+[package]
+name = "print-library"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The local print library service over the 3D printing notebook (plan #924)"
+
+[[bin]]
+name = "print-library"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"

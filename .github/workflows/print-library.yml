@@ -1,0 +1,62 @@
+# The print library (plan #924): its test gate, and only that.
+#
+# **Why this is its own workflow.** `tools/print-library/` is its own cargo
+# workspace, joining neither `client/` nor `server/` (plan #924's inherited
+# rules), so neither client.yml nor server-test.yml runs it, and `tools/**`
+# is otherwise gated only per tool. Its triggers match exactly what it
+# guards, so it never looks green on a PR it does not cover (skills.yml's
+# header has the argument). Later slices add the page beside the service;
+# this one workflow gates both.
+#
+# No `schedule:` and no deploy: the service runs on the operator's machine,
+# built from a checkout (tools/print-library/README.md).
+name: print-library
+
+on:
+  push:
+    branches: [main]
+    # Duplicated verbatim under `pull_request:` below. GitHub Actions does
+    # not expand YAML anchors -- keep the two lists identical.
+    paths:
+      - "tools/print-library/**"
+      # The toolchain pin covers this workspace too (rustup walks up).
+      - "rust-toolchain.toml"
+      - ".github/workflows/print-library.yml"
+  # No `branches:` filter on purpose: a PR into a batch integration branch
+  # must be gated exactly like a PR into main.
+  pull_request:
+    paths:
+      - "tools/print-library/**"
+      - "rust-toolchain.toml"
+      - ".github/workflows/print-library.yml"
+
+# Superseded PR pushes cancel their stale runs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tools/print-library
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned to match root `rust-toolchain.toml` -- see client.yml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/print-library
+
+      - name: cargo clippy (print-library)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test (print-library)
+        run: cargo test --workspace
