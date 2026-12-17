@@ -4,8 +4,10 @@
 // when the file changed on disk since, the service refuses it and writes
 // nothing (`WriteRefused.stale`), and the page reloads the library. Every
 // write answers the project scanned afresh, which the page swaps in, so
-// the outline, the breadcrumbs and the cards redraw without a reload.
+// the outline, the breadcrumbs and the cards redraw without a reload. A
+// move (#930) can write two projects' files, and answers both.
 import type { Project } from "./library";
+import type { Thing } from "./move";
 import type { Kind } from "./tree";
 
 export class WriteRefused extends Error {
@@ -27,10 +29,10 @@ export interface Written {
   id?: string;
 }
 
-async function send(method: "POST" | "PATCH", url: string, body: object): Promise<Written> {
+async function send<T = Written>(method: "POST" | "PATCH", url: string, body: object): Promise<T> {
   const res = await fetch(url, { method, headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) throw new WriteRefused((await res.text()) || `the service answered ${res.status}`, res.status);
-  return (await res.json()) as Written;
+  return (await res.json()) as T;
 }
 
 const base = (project: Project) => `/api/projects/${encodeURIComponent(project.id)}`;
@@ -68,4 +70,20 @@ export interface NewWanted {
 
 export function createWanted(project: Project, wanted: NewWanted): Promise<Written> {
   return send("POST", `${base(project)}/wanted`, { revision: project.tree.revision, ...wanted });
+}
+
+/** A move done (#930): each project written, afresh, and each moved group's
+ * id before and after (new only where the destination already used it). */
+export interface Moved {
+  projects: Project[];
+  ids: Record<string, string>;
+}
+
+/** Moves `thing` out of `from` to `group` (`null`: the top level) in `to`. */
+export function moveThing(from: Project, thing: Thing, to: Project, group: string | null): Promise<Moved> {
+  return send<Moved>("POST", "/api/move", {
+    from: { project: from.id, revision: from.tree.revision },
+    ...(thing.kind === "group" ? { group: thing.id } : { model: thing.path }),
+    to: { project: to.id, revision: to.tree.revision, group },
+  });
 }

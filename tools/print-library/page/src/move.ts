@@ -1,0 +1,75 @@
+// Moving a group or a model (#930): what can go where, and the places the
+// Move picker offers. Pure, so the picker, the drag targets and the tests
+// all read one rule. The service decides again and refuses what breaks it
+// (`../../service/src/moves.rs`); nothing here moves a file on disk.
+//
+// A group cannot go into itself or anything below it, and nothing is
+// offered the place it already is. A project whose `library.yaml` cannot be
+// read is never a destination (the service refuses every write to it).
+// The picker lists every place in every project, the thing's own project
+// first, each project's top level and then its groups in outline order.
+import type { Library, Model, Project } from "./library";
+import { buildTree, descend, pathTo, type Node, type Tree } from "./tree";
+
+/** What is being moved, and the project it is in now. */
+export type Thing =
+  | { kind: "group"; project: string; id: string; name: string }
+  | { kind: "model"; project: string; path: string; name: string; group: string | null };
+
+export const groupThing = (project: Project, node: Node): Thing => ({ kind: "group", project: project.id, id: node.id!, name: node.name });
+export const modelThing = (project: Project, m: Model): Thing => ({ kind: "model", project: project.id, path: m.path, name: m.name, group: m.group });
+
+/** Whether `thing` may move to `dest` (a node of `tree`, `project`'s). */
+export function canMove(thing: Thing, project: Project, tree: Tree, dest: Node): boolean {
+  if (project.tree.error) return false;
+  if (thing.project !== project.id) return true;
+  if (thing.kind === "model") return (thing.group ?? null) !== dest.id;
+  const self = tree.byId.get(thing.id);
+  if (!self) return false;
+  if (pathTo(dest).includes(self)) return false;
+  return (self.parent ?? tree.root) !== dest;
+}
+
+/** One place the picker offers. */
+export interface Place {
+  project: Project;
+  /** The group, or `null` for the project's top level. */
+  group: string | null;
+  name: string;
+  /** Its kind, or `project` for a top level. */
+  kind: string;
+  /** Depth below the project's top level, which is 0. */
+  depth: number;
+  /** The names from the project down to it, both included. */
+  path: string[];
+}
+
+/** Every place `thing` can go whose names hold every word of `query`. */
+export function destinations(library: Library, thing: Thing, query = ""): Place[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const own = library.projects.filter((p) => p.id === thing.project);
+  const out: Place[] = [];
+  for (const project of [...own, ...library.projects.filter((p) => p.id !== thing.project)]) {
+    if (project.tree.error) continue;
+    const tree = buildTree(project);
+    for (const [node, depth] of descend(tree.root)) {
+      if (!canMove(thing, project, tree, node)) continue;
+      const path = pathTo(node).map((n) => n.name);
+      const text = path.join(" ").toLowerCase();
+      if (!words.every((w) => text.includes(w))) continue;
+      out.push({ project, group: node.id, name: node.name, kind: node.kind === "root" ? "project" : node.kind, depth, path });
+    }
+  }
+  return out;
+}
+
+/** Where `thing` is now, as the picker says it: `Herb planter › Self-watering`. */
+export function whereNow(library: Library, thing: Thing): string {
+  const project = library.projects.find((p) => p.id === thing.project);
+  if (!project) return thing.project;
+  const tree = buildTree(project);
+  const at = thing.kind === "group" ? tree.byId.get(thing.id)?.parent : thing.group ? tree.byId.get(thing.group) : tree.root;
+  return pathTo(at ?? tree.root)
+    .map((n) => n.name)
+    .join(" › ");
+}

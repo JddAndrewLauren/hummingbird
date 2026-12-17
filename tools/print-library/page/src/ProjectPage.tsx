@@ -6,17 +6,22 @@
 // edited in place). Under either: its child groups as cards, sectioned by
 // kind with the kind's one-line meaning, then the files directly in it,
 // the wanted models (no file yet) and the entries whose file is gone.
+// Since #930 each group and model can be moved: a Move button on its card
+// (and in a group's header) opens the picker, and a card carried onto a row
+// of the outline or another group's card lands there (`drag.ts`).
 // Pure: it draws what it is given, so the tests render it without a server;
-// `onEdit` absent draws it read-only.
-import { BookOpen, ChevronRight, FilePlus2, FileX2 } from "lucide-react";
+// `onEdit` absent draws it read-only, `onMove` absent offers no move.
+import { BookOpen, ChevronRight, FilePlus2, FileX2, FolderInput } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { GroupPatch } from "./api";
+import type { Drag } from "./drag";
 import { Editable } from "./Editable";
 import { count } from "./format";
 import { GroupCard } from "./GroupCard";
 import { KindIcon, StatePill } from "./kinds";
 import type { Missing, Model, Project, Wanted } from "./library";
 import { ModelGrid } from "./ModelCard";
+import { canMove, groupThing, modelThing, type Thing } from "./move";
 import { Outline } from "./Outline";
 import { StatusPill } from "./ProjectCard";
 import { buildTree, KIND_WORDS, KINDS, nodeFor, PART_STATUSES, pathTo, type Node } from "./tree";
@@ -38,12 +43,17 @@ export interface ProjectPageProps {
   /** The page's URL for the write-up open in the reader, and opening it (#928). */
   readHref?: string;
   onRead?: () => void;
+  /** Moves a group or a model to a group of this project (`null`: its top
+   * level) (#930); with `onPickMove`, absent offers no move. */
+  onMove?: (thing: Thing, dest: string | null) => void;
+  /** Opens the Move picker for a group or a model. */
+  onPickMove?: (thing: Thing) => void;
 }
 
 const nothing = () => {};
 const plain = (e: React.MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
 
-export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, notice = null, readHref, onRead }: ProjectPageProps) {
+export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, notice = null, readHref, onRead, onMove, onPickMove }: ProjectPageProps) {
   const tree = useMemo(() => buildTree(p), [p]);
   const node = nodeFor(tree, group);
   const crumbs = pathTo(node);
@@ -60,6 +70,28 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
     });
   const hrefOf = (n: Node) => groupHref(n.id);
   const openNode = (n: Node) => onGroup(n.id);
+  const [carried, setCarried] = useState<Thing | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const movable = !p.tree.error && onMove && onPickMove;
+  const drag: Drag | undefined = movable
+    ? {
+        carried,
+        over,
+        start: (t) => setCarried(t),
+        end: () => {
+          setCarried(null);
+          setOver(null);
+        },
+        can: (n) => !!carried && canMove(carried, p, tree, n),
+        hover: (n) => setOver(n ? (n.id ?? "") : null),
+        drop: (n) => {
+          if (carried) onMove(carried, n.id);
+          setCarried(null);
+          setOver(null);
+        },
+      }
+    : undefined;
+  const pickMove = movable ? onPickMove : undefined;
 
   return (
     <div className="project-page" data-project-page={p.id}>
@@ -106,10 +138,10 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
       )}
 
       <div className="split">
-        <Outline root={tree.root} current={node} open={open} onToggle={toggle} href={hrefOf} onOpen={openNode} />
+        <Outline root={tree.root} current={node} open={open} onToggle={toggle} href={hrefOf} onOpen={openNode} drag={drag} />
         <div className="level" data-level={node.id ?? ""}>
-          {node.group ? <GroupHead node={node} onEdit={onEdit} /> : <WriteupHead project={p} readHref={readHref} onRead={onRead} />}
-          <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} />
+          {node.group ? <GroupHead node={node} onEdit={onEdit} onMove={pickMove && (() => pickMove(groupThing(p, node)))} /> : <WriteupHead project={p} readHref={readHref} onRead={onRead} />}
+          <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} project={p} drag={drag} onPickMove={pickMove} />
         </div>
       </div>
     </div>
@@ -154,7 +186,7 @@ function WriteupHead({ project: p, readHref, onRead }: { project: Project; readH
 }
 
 /** A group's own header: everything on it is edited where it is shown. */
-function GroupHead({ node, onEdit }: { node: Node; onEdit?: ProjectPageProps["onEdit"] }) {
+function GroupHead({ node, onEdit, onMove }: { node: Node; onEdit?: ProjectPageProps["onEdit"]; onMove?: () => void }) {
   const g = node.group!;
   const edit = onEdit ? (patch: GroupPatch) => onEdit(g.id, patch) : null;
   return (
@@ -192,6 +224,12 @@ function GroupHead({ node, onEdit }: { node: Node; onEdit?: ProjectPageProps["on
             Make current
           </button>
         )}
+        {onMove && (
+          <button type="button" className="btn sm" onClick={onMove} title="Move this group, and everything in it, to another group or project" data-move-group={g.id}>
+            <FolderInput size={15} aria-hidden />
+            Move
+          </button>
+        )}
       </div>
       {edit ? (
         <Editable label="Description" multiline className="muted note" value={g.note ?? ""} placeholder="Add a description" onSave={(note) => edit({ note })} />
@@ -208,10 +246,13 @@ interface LevelProps {
   onOpen: (n: Node) => void;
   modelHref: (m: Model) => string;
   onModel: (m: Model) => void;
+  project: Project;
+  drag?: Drag;
+  onPickMove?: (thing: Thing) => void;
 }
 
 /** The open level's contents: child groups by kind, then its own files. */
-function Level({ node, hrefOf, onOpen, modelHref, onModel }: LevelProps) {
+function Level({ node, hrefOf, onOpen, modelHref, onModel, project, drag, onPickMove }: LevelProps) {
   const drawn = node.files.filter((m) => m.preview).length;
   const extra = node.wanted.length + node.missing.length;
   const fileWords = [
@@ -233,7 +274,7 @@ function Level({ node, hrefOf, onOpen, modelHref, onModel }: LevelProps) {
             </span>
             <div className="group-grid">
               {cs.map((c) => (
-                <GroupCard key={c.id} node={c} href={hrefOf(c)} onOpen={onOpen} />
+                <GroupCard key={c.id} node={c} href={hrefOf(c)} onOpen={onOpen} drag={drag} thing={groupThing(project, c)} onMove={onPickMove && (() => onPickMove(groupThing(project, c)))} />
               ))}
             </div>
           </section>
@@ -246,7 +287,7 @@ function Level({ node, hrefOf, onOpen, modelHref, onModel }: LevelProps) {
             <p className="empty">{node.id === null ? "No model files for this project in the synced model folder." : "Nothing in here yet. New adds a group or a model here."}</p>
           ) : (
             <>
-              {node.files.length > 0 && <ModelGrid models={node.files} hrefFor={modelHref} onOpen={onModel} />}
+              {node.files.length > 0 && <ModelGrid models={node.files} hrefFor={modelHref} onOpen={onModel} drag={drag} thingOf={(m) => modelThing(project, m)} onMove={onPickMove && ((m) => onPickMove(modelThing(project, m)))} />}
               {extra > 0 && (
                 <div className="models">
                   {node.wanted.map((w) => (

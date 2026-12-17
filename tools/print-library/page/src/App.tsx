@@ -13,13 +13,18 @@
 // in-place edits go through `api.ts`, and each answers the project afresh,
 // which replaces the old one here, so the outline, breadcrumbs and cards
 // redraw without a reload. A write refused because the file changed on
-// disk reloads the library and says so.
+// disk reloads the library and says so. Since #930 a group or a model is
+// moved through the Move picker (in search's slot) or by dragging, and a
+// move answers each project it wrote; moving the page that is open (a
+// group, or a model in the viewer) to another project takes the page with it.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { createGroup, createWanted, updateGroup, WriteRefused, type GroupPatch, type Written } from "./api";
+import { createGroup, createWanted, moveThing, updateGroup, WriteRefused, type GroupPatch, type Moved, type Written } from "./api";
 import { count } from "./format";
 import { Header } from "./Header";
 import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
+import { modelThing, type Thing } from "./move";
+import { MoveCard } from "./MoveCard";
 import { Reader } from "./Reader";
 import { SearchCard } from "./SearchCard";
 import { isEditable, isSearchHotkey, type Hit } from "./search";
@@ -56,6 +61,7 @@ export function App() {
   const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [moving, setMoving] = useState<Thing | null>(null);
 
   useEffect(() => {
     fetchLibrary().then(setLibrary, (e: Error) => setError(e.message));
@@ -149,10 +155,11 @@ export function App() {
   const project: Project | null = (library && route.project && library.projects.find((p) => p.id === route.project)) || null;
 
   /** Runs a write; swaps the answer in, or reloads after a refusal. */
-  const write = async (run: () => Promise<Written>): Promise<Written> => {
+  const write = async <T extends Written | Moved>(run: () => Promise<T>): Promise<T> => {
     try {
       const done = await run();
-      setLibrary((lib) => lib && { ...lib, projects: lib.projects.map((p) => (p.id === done.project.id ? done.project : p)) });
+      const fresh = "projects" in done ? done.projects : [done.project];
+      setLibrary((lib) => lib && { ...lib, projects: lib.projects.map((p) => fresh.find((f) => f.id === p.id) ?? p) });
       setNotice(null);
       return done;
     } catch (e) {
@@ -173,6 +180,27 @@ export function App() {
     if (dest !== (route.group ?? null)) openGroup(dest);
   };
   const tree = useMemo(() => (project ? buildTree(project) : null), [project]);
+  /** Moves `thing` to `group` (`null`: the top level) in project `toId`. */
+  const move = async (thing: Thing, toId: string, group: string | null) => {
+    setMoving(null);
+    const from = library?.projects.find((p) => p.id === thing.project);
+    const to = library?.projects.find((p) => p.id === toId);
+    if (!from || !to) return;
+    let done: Moved;
+    try {
+      done = await write(() => moveThing(from, thing, to, group));
+    } catch {
+      return;
+    }
+    if (toId === thing.project) return;
+    // The page that is open went to another project: follow it there.
+    const follow = (r: Route, state: unknown) => {
+      history.replaceState(state, "", href(r));
+      setRoute(r);
+    };
+    if (thing.kind === "model" && route.model === thing.path) follow({ project: toId, group, model: thing.path }, null);
+    else if (thing.kind === "group" && route.project === thing.project && route.group && done.ids[route.group]) follow({ project: toId, group: done.ids[route.group], model: null }, history.state);
+  };
 
   // `c` opens New inside a project, unless something is being typed.
   useEffect(() => {
@@ -245,6 +273,8 @@ export function App() {
             notice={notice}
             readHref={docHref(`${project.path}/README.md`)}
             onRead={() => openDoc(`${project.path}/README.md`)}
+            onMove={(thing, dest) => void move(thing, project.id, dest)}
+            onPickMove={setMoving}
           />
         ) : (
           <Shelf
@@ -261,7 +291,16 @@ export function App() {
         )}
       </main>
       {adding && project && tree && !project.tree.error && <NewCard root={tree.root} at={nodeFor(tree, route.group)} onAdd={add} onClose={() => setAdding(false)} />}
-      {found && <Viewer model={found.model} project={found.project} now={Date.now()} onClose={closeModel} />}
+      {found && (
+        <Viewer
+          model={found.model}
+          project={found.project}
+          now={Date.now()}
+          onClose={closeModel}
+          onMove={found.project && !found.project.tree.error ? () => setMoving(modelThing(found.project!, found.model)) : undefined}
+        />
+      )}
+      {moving && library && <MoveCard library={library} thing={moving} onPick={(place) => void move(moving, place.project.id, place.group)} onClose={() => setMoving(null)} />}
       {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>

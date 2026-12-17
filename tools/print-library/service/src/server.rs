@@ -10,7 +10,7 @@
 //! - it refuses (403) any request that could write (anything but `GET`,
 //!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
-//! It writes nothing but each project's `library.yaml` (#929), and holds no
+//! It writes nothing but each project's `library.yaml` (#929, #930), and holds no
 //! hummingbird token and never calls the authority.
 //!
 //! Routes:
@@ -38,6 +38,14 @@
 //!   read (nothing is written either way: the page reloads); 404 for a
 //!   project or group that is not there; 422 for a request that is wrong;
 //!   413 for a body over [`MAX_BODY`].
+//! - `POST /api/move` (#930) `{from: {project, revision}, group | model,
+//!   to: {project, revision?, group}}`: moves a group or a model to a group
+//!   (or a project's top level, `group` null), in the same project or
+//!   another, by `crate::moves`'s rules; `to.revision` is needed only for
+//!   another project. Answers `{"projects": [...], "ids": {old: new}}`: each
+//!   project written, scanned afresh, and each moved group's id (a new one
+//!   where the destination already used it). The statuses are the group
+//!   writes'.
 //! - anything else under `/api/`: 404.
 //! - every other `GET`: a file from the built page (`page/dist`), `/` being
 //!   `index.html`. 503 when the page has not been built.
@@ -49,7 +57,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use crate::{groups, scan};
+use crate::{groups, moves, scan};
 
 /// What the server serves.
 #[derive(Debug, Clone)]
@@ -132,6 +140,12 @@ pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>
         }
         return document(&site.main_clone, rel);
     }
+    if path == "/api/move" {
+        if method != "POST" {
+            return Reply::text(405, "method not allowed");
+        }
+        return move_write(site, body);
+    }
     if let Some(rest) = path.strip_prefix("/api/projects/") {
         return group_write(site, method, rest, body);
     }
@@ -205,6 +219,42 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         }
         Ok(None) => Reply::text(404, "no such project"),
         Err(e) => Reply::text(500, &format!("scan failed: {e}")),
+    }
+}
+
+/// The move route (#930).
+fn move_write(site: &Site, body: &[u8]) -> Reply {
+    if body.len() > MAX_BODY {
+        return Reply::text(413, "the request body is too large");
+    }
+    let req: moves::MoveRequest = match serde_json::from_slice(body) {
+        Ok(r) => r,
+        Err(e) => return Reply::text(422, &format!("the request body is wrong: {e}")),
+    };
+    let moved = match moves::apply(&site.main_clone, &req) {
+        Ok(m) => m,
+        Err(moves::MoveError::NoProject(id)) => return Reply::text(404, &format!("no project `{id}` in the notebook")),
+        Err(moves::MoveError::Write(e)) => return Reply::text(write_status(&e), &e.to_string()),
+    };
+    let mut projects = Vec::new();
+    for id in &moved.projects {
+        match scan::project(&site.main_clone, &site.models, id) {
+            Ok(Some(p)) => projects.push(p),
+            Ok(None) => return Reply::text(404, "no such project"),
+            Err(e) => return Reply::text(500, &format!("scan failed: {e}")),
+        }
+    }
+    let json = serde_json::json!({ "projects": projects, "ids": moved.ids });
+    Reply { status: 200, content_type: "application/json", body: json.to_string().into_bytes() }
+}
+
+/// The status a refused or failed group write answers.
+fn write_status(e: &groups::WriteError) -> u16 {
+    match e {
+        groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
+        groups::WriteError::NoGroup(_) => 404,
+        groups::WriteError::Invalid(_) => 422,
+        groups::WriteError::Io(_) => 500,
     }
 }
 

@@ -52,17 +52,12 @@ export function SearchResults({ query, hits, onPick }: SearchResultsProps) {
   );
 }
 
-export interface SearchCardProps {
-  library: Library | null;
-  onPick: (hit: Hit) => void;
-  onClose: () => void;
-}
-
-export function SearchCard({ library, onPick, onClose }: SearchCardProps) {
-  const [query, setQuery] = useState("");
-  const card = useRef<HTMLDivElement>(null);
-  const hits = useMemo(() => (library ? searchLibrary(library, query) : []), [library, query]);
-
+/**
+ * Hangs `card` under the header's search button (Move's picker, #930, sits
+ * in the same slot), focuses the field `fieldId` on open and puts focus
+ * back where it was on close.
+ */
+export function useHungCard(card: React.RefObject<HTMLDivElement | null>, fieldId: string) {
   useLayoutEffect(() => {
     const measure = () => {
       const trigger = document.getElementById(SEARCH_TRIGGER_ID);
@@ -83,11 +78,25 @@ export function SearchCard({ library, onPick, onClose }: SearchCardProps) {
 
   useLayoutEffect(() => {
     const before = document.activeElement;
-    document.getElementById(QUERY_ID)?.focus();
+    document.getElementById(fieldId)?.focus();
     return () => {
       if (before instanceof HTMLElement && before.isConnected) before.focus();
     };
   }, []);
+}
+
+export interface SearchCardProps {
+  library: Library | null;
+  onPick: (hit: Hit) => void;
+  onClose: () => void;
+}
+
+export function SearchCard({ library, onPick, onClose }: SearchCardProps) {
+  const [query, setQuery] = useState("");
+  const card = useRef<HTMLDivElement>(null);
+  const hits = useMemo(() => (library ? searchLibrary(library, query) : []), [library, query]);
+
+  useHungCard(card, QUERY_ID);
 
   return (
     <div className="scrim pops" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

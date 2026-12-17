@@ -2,8 +2,9 @@
 // zoom, its size in millimetres, its files (size and age) as download links
 // through the file route, and the project's sources beside it, those in the
 // model's own folder first. Escape, the close button or a click on the
-// scrim closes it; the page beneath never moved.
-import { Box, X } from "lucide-react";
+// scrim closes it; the page beneath never moved. Since #930 a project's
+// model can be moved from here (`onMove` opens the Move picker).
+import { Box, FolderInput, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ago, bytes, dims } from "./format";
 import { fileUrl, formatList, type Model, type Project } from "./library";
@@ -14,9 +15,11 @@ export interface ViewerProps {
   project: Project | null;
   now: number;
   onClose: () => void;
+  /** Opens the Move picker for this model; absent, it cannot be moved here. */
+  onMove?: () => void;
 }
 
-export function Viewer({ model, project, now, onClose }: ViewerProps) {
+export function Viewer({ model, project, now, onClose, onMove }: ViewerProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +32,8 @@ export function Viewer({ model, project, now, onClose }: ViewerProps) {
   }, [model.preview]);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Escape inside the Move picker closes the picker, not this.
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector(".move-card") && onClose();
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
   }, [onClose]);
@@ -65,6 +69,11 @@ export function Viewer({ model, project, now, onClose }: ViewerProps) {
         <aside className="aside">
           <div className="aside-head">
             <h2>{model.name}</h2>
+            {onMove && (
+              <button type="button" className="iconbtn" onClick={onMove} title="Move to…" aria-label={`Move ${model.name}`} data-move-model={model.path}>
+                <FolderInput size={18} aria-hidden />
+              </button>
+            )}
             <button type="button" className="iconbtn" onClick={onClose} title="Close" aria-label="Close">
               <X size={18} aria-hidden />
             </button>

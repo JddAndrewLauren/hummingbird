@@ -187,6 +187,20 @@ follows the page: the kind the level already holds most of, the next level
 down in an empty group (design, part, variation, iteration), a model where
 files already are. The open group is in the URL (`&group=<id>`).
 
+Since #930 any group or model can be **moved** to any group, in its
+project or another, or to a project's top level: **Move** (on a card on
+hover, in a group's header, in the viewer) opens a picker in search's slot
+that says where the thing is now and lists every place it can go, its own
+project first; type to narrow, Enter or a click moves it. A group is never
+offered itself, anything below it, or where it already is. A group's or a
+model's card can also be dragged onto a row of the outline or onto another
+group's card; the places it may land are marked while it is carried.
+Moving the group or model that is open to another project takes the page
+with it. A move changes placement only, and **no file on disk moves**.
+A model belongs to the project whose `library.yaml` lists it, else to the
+project whose folder holds it, so a model moved into another project is
+shown and counted there.
+
 Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen
 (`page/src/preview.ts`).
@@ -220,6 +234,16 @@ The routes:
   `library.yaml` the page read; each answers the project scanned afresh.
   409 when the file changed on disk since (nothing is written; the page
   reloads), 422 for a request that is wrong.
+- `POST /api/move` (#930): `{from: {project, revision}, group | model, to:
+  {project, revision, group}}` moves a group (with everything below it) or
+  a model to a group, or to a project's top level (`group` null). Across
+  projects it writes both files, **both or neither**: both are written
+  beside their targets first, and if the second rename fails the first file
+  is put back as it was (`service/src/moves.rs`). An id the destination
+  already uses is replaced; the answer gives each moved group's id and both
+  projects, scanned afresh. Refused: a group into itself or below it,
+  anything into where it already is (422), a stale revision on either side
+  (409).
 
 The page's design tokens (`page/src/design/tokens/`) and webfonts
 (`page/public/fonts/`) are byte-for-byte copies of client/web's, made by
