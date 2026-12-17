@@ -1,0 +1,149 @@
+// The print queue docked on the right (#933), after the prototype's: rows
+// grouped by project, each project group folding, sub-headed by the
+// model's top-level group, each row with its thumbnail, name, the rest of
+// its path, a quantity stepper, its state (a click cycles queued, printing,
+// printed) and remove. Printing sorts first and printed last, struck
+// through; "Clear printed" removes the printed rows. A row whose model file
+// is gone is kept and says so.
+// Pure: it draws what it is given; the folded groups are the caller's, so
+// they stay folded while the queue is written and redrawn.
+import { ChevronDown, ChevronRight, FileX2, Minus, Plus, X } from "lucide-react";
+import { KindIcon } from "./kinds";
+import type { Library, Model, Project } from "./library";
+import { StatusPill } from "./ProjectCard";
+import { leftToPrint, nextState, panelGroups, type PanelRow, type Queue, type State } from "./queue";
+import { count } from "./format";
+import { Thumb } from "./Thumb";
+import type { Tree } from "./tree";
+
+export interface QueuePanelProps {
+  library: Library;
+  queue: Queue;
+  trees: (p: Project) => Tree;
+  /** The project groups folded shut, by key. */
+  folded: ReadonlySet<string>;
+  onFold: (key: string) => void;
+  /** Absent, nothing is editable (the file cannot be read). */
+  onChange?: (index: number, change: { qty?: number; state?: State }) => void;
+  onRemove?: (index: number) => void;
+  onClear?: () => void;
+  projectHref: (p: Project, group: string | null) => string;
+  onProject: (p: Project, group: string | null) => void;
+  onModel: (m: Model) => void;
+  notice?: string | null;
+}
+
+/** The tally's order: what is on the printer first. */
+const ORDER = ["printing", "queued", "printed"];
+const plain = (e: React.MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
+
+export function QueuePanel({ library, queue, trees, folded, onFold, onChange, onRemove, onClear, projectHref, onProject, onModel, notice = null }: QueuePanelProps) {
+  const groups = panelGroups(library, trees, queue.rows);
+  const link = (p: Project, group: string | null) => (e: React.MouseEvent) => {
+    if (!plain(e)) return;
+    e.preventDefault();
+    onProject(p, group);
+  };
+  return (
+    <aside className="queue" aria-label="Print queue" data-queue>
+      <header className="queue-head">
+        <h2>Print queue</h2>
+        <span className="hb-meta">
+          {`${leftToPrint(queue.rows)} to print · ${count(groups.length, "project")}`}
+        </span>
+      </header>
+      {notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
+      )}
+      {queue.error && (
+        <p className="notice" role="status">
+          queue.yaml cannot be read — {queue.error}. Nothing is written to it until it is fixed by hand.
+        </p>
+      )}
+      {groups.length === 0 && !queue.error && <p className="empty queue-empty">Nothing queued. Open a project and add a model.</p>}
+      {groups.map((g) => {
+        const shut = folded.has(g.key);
+        const all = g.subs.flatMap((s) => s.rows);
+        const tally = ORDER.filter((s) => all.some((r) => r.row.state === s)).map((s) => `${all.filter((r) => r.row.state === s).reduce((n, r) => n + r.row.qty, 0)} ${s}`);
+        return (
+          <section key={g.key} className="card q-group" data-queue-group={g.key} data-folded={shut || undefined}>
+            <header>
+              <button type="button" className="iconbtn sm" onClick={() => onFold(g.key)} aria-expanded={!shut} title={shut ? "Expand" : "Collapse"} aria-label={`${shut ? "Expand" : "Collapse"} ${g.title}`}>
+                {shut ? <ChevronRight size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
+              </button>
+              {g.project ? (
+                <a href={projectHref(g.project, null)} onClick={link(g.project, null)}>
+                  {g.title}
+                </a>
+              ) : (
+                <span className="path">{g.title}</span>
+              )}
+              {g.project && <StatusPill status={g.project.status} />}
+              <span className="hb-meta tally">{tally.join(" · ")}</span>
+            </header>
+            {!shut &&
+              g.subs.map((s) => (
+                <div key={s.group?.id ?? ""} className="q-sub-block">
+                  {s.group && g.project && (
+                    <a className="q-sub hb-meta" href={projectHref(g.project, s.group.id)} onClick={link(g.project, s.group.id)} data-queue-sub={s.group.id}>
+                      <KindIcon kind={s.group.kind} size={13} />
+                      {`${s.group.name} · ${s.rows.reduce((n, r) => n + r.row.qty, 0)}`}
+                    </a>
+                  )}
+                  {s.rows.map((r) => (
+                    <QueueRow key={r.index} r={r} onChange={onChange} onRemove={onRemove} onModel={onModel} />
+                  ))}
+                </div>
+              ))}
+          </section>
+        );
+      })}
+      <footer>
+        <button type="button" className="btn sm" disabled={!onClear || !queue.rows.some((r) => r.state === "printed")} onClick={onClear}>
+          Clear printed
+        </button>
+      </footer>
+    </aside>
+  );
+}
+
+function QueueRow({ r, onChange, onRemove, onModel }: { r: PanelRow; onChange?: QueuePanelProps["onChange"]; onRemove?: QueuePanelProps["onRemove"]; onModel: (m: Model) => void }) {
+  const { row, model, index } = r;
+  const sub = row.missing ? "file is gone — kept in queue.yaml" : r.rest.join(" › ") || (model ? model.formats.map((f) => f.ext.toUpperCase()).join(" · ") : "");
+  return (
+    <div className={`q-row ${row.state}${row.missing ? " missing" : ""}`} data-queue-row={row.model} data-state={row.state}>
+      {model ? (
+        <button type="button" className="q-thumb" onClick={() => onModel(model)} title={`Open ${r.name}`} aria-label={`Open ${r.name}`}>
+          <Thumb model={model} />
+        </button>
+      ) : (
+        <div className="q-thumb">
+          <div className="thumb">
+            <FileX2 size={18} aria-hidden />
+          </div>
+        </div>
+      )}
+      <span className="n">{r.name}</span>
+      <span className="hb-meta sub" title={sub}>
+        {sub}
+      </span>
+      <div className="qty" role="group" aria-label="Quantity">
+        <button type="button" disabled={!onChange || row.qty <= 1} onClick={() => onChange?.(index, { qty: row.qty - 1 })} title="One fewer" aria-label="One fewer">
+          <Minus size={13} aria-hidden />
+        </button>
+        <b data-qty>{row.qty}</b>
+        <button type="button" disabled={!onChange} onClick={() => onChange?.(index, { qty: row.qty + 1 })} title="One more" aria-label="One more">
+          <Plus size={13} aria-hidden />
+        </button>
+      </div>
+      <button type="button" className={`pill qs-${row.state}`} disabled={!onChange} onClick={() => onChange?.(index, { state: nextState(row.state) })} title="Queued, printing, printed">
+        {row.state}
+      </button>
+      <button type="button" className="iconbtn sm" disabled={!onRemove} onClick={() => onRemove?.(index)} title="Remove" aria-label={`Remove ${r.name}`}>
+        <X size={14} aria-hidden />
+      </button>
+    </div>
+  );
+}

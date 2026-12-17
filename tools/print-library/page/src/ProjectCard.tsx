@@ -3,11 +3,13 @@
 // write-up's growth sections exist, the word count and when it last changed.
 // Look and feel follow the prototype's front page, on the design system's
 // tokens. Since #927 it opens the project, and a strip of up to four
-// thumbnails tops it, the fourth saying how many more there are.
+// thumbnails tops it, the fourth saying how many more there are. Since #933
+// it says how many of its models are in the print queue.
 import { Box, FileCode, Link, ScrollText } from "lucide-react";
 import type { ComponentType } from "react";
 import { ago, count, GROWTH } from "./format";
 import type { Project } from "./library";
+import { InQueue } from "./QueueButton";
 import { Thumb } from "./Thumb";
 import { NEAREST_THE_PRINTER } from "./order";
 
@@ -88,6 +90,7 @@ export function ProjectCard({ project: p, now, href, onOpen }: ProjectCardProps)
           {ago(p.changed, now)}
         </span>
       </div>
+      <InQueue models={p.models} />
       </div>
     </a>
   );

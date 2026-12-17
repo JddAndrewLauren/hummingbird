@@ -6,6 +6,8 @@
 // edited in place). Under either: its child groups as cards, sectioned by
 // kind with the kind's one-line meaning, then the files directly in it,
 // the wanted models (no file yet) and the entries whose file is gone.
+// Either head carries "Queue all N" (#933) when the level has printable
+// models below it that are not queued.
 // Pure: it draws what it is given, so the tests render it without a server;
 // `onEdit` absent draws it read-only.
 import { BookOpen, ChevronRight, FilePlus2, FileX2 } from "lucide-react";
@@ -17,6 +19,7 @@ import { GroupCard } from "./GroupCard";
 import { KindIcon, StatePill } from "./kinds";
 import type { Missing, Model, Project, Wanted } from "./library";
 import { ModelGrid } from "./ModelCard";
+import { QueueAll } from "./QueueButton";
 import { Outline } from "./Outline";
 import { StatusPill } from "./ProjectCard";
 import { buildTree, KIND_WORDS, KINDS, nodeFor, PART_STATUSES, pathTo, type Node } from "./tree";
@@ -108,7 +111,11 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
       <div className="split">
         <Outline root={tree.root} current={node} open={open} onToggle={toggle} href={hrefOf} onOpen={openNode} />
         <div className="level" data-level={node.id ?? ""}>
-          {node.group ? <GroupHead node={node} onEdit={onEdit} /> : <WriteupHead project={p} readHref={readHref} onRead={onRead} />}
+          {node.group ? (
+            <GroupHead node={node} onEdit={onEdit} extra={<QueueAll tree={tree} node={node} />} />
+          ) : (
+            <WriteupHead project={p} readHref={readHref} onRead={onRead} extra={<QueueAll tree={tree} node={node} />} />
+          )}
           <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} />
         </div>
       </div>
@@ -116,7 +123,7 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
   );
 }
 
-function WriteupHead({ project: p, readHref, onRead }: { project: Project; readHref?: string; onRead?: () => void }) {
+function WriteupHead({ project: p, readHref, onRead, extra }: { project: Project; readHref?: string; onRead?: () => void; extra?: React.ReactNode }) {
   return (
     <section className="project-head">
       <div className="tags">
@@ -126,6 +133,7 @@ function WriteupHead({ project: p, readHref, onRead }: { project: Project; readH
             {t}
           </span>
         ))}
+        {extra}
       </div>
       {p.description && <p className="lead">{p.description}</p>}
       {readHref && onRead && (
@@ -154,7 +162,7 @@ function WriteupHead({ project: p, readHref, onRead }: { project: Project; readH
 }
 
 /** A group's own header: everything on it is edited where it is shown. */
-function GroupHead({ node, onEdit }: { node: Node; onEdit?: ProjectPageProps["onEdit"] }) {
+function GroupHead({ node, onEdit, extra }: { node: Node; onEdit?: ProjectPageProps["onEdit"]; extra?: React.ReactNode }) {
   const g = node.group!;
   const edit = onEdit ? (patch: GroupPatch) => onEdit(g.id, patch) : null;
   return (
@@ -192,6 +200,7 @@ function GroupHead({ node, onEdit }: { node: Node; onEdit?: ProjectPageProps["on
             Make current
           </button>
         )}
+        {extra}
       </div>
       {edit ? (
         <Editable label="Description" multiline className="muted note" value={g.note ?? ""} placeholder="Add a description" onSave={(note) => edit({ note })} />
