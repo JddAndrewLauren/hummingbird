@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { ago, count } from "./format";
+import { ago, bytes, count, dims } from "./format";
 
 const DAY = 86_400;
 const NOW = 1_797_508_800 * 1000; // 2026-12-17, noon UTC
@@ -18,4 +18,11 @@ it("says how long ago, short", () => {
   expect(ago(at(90), NOW)).toBe("3mo ago");
   expect(ago(at(800), NOW)).toBe("2y ago");
   expect(ago(null, NOW)).toBe("no history");
+});
+
+it("sizes files and models", () => {
+  expect(bytes(812)).toBe("812 B");
+  expect(bytes(1483)).toBe("1.5 KB");
+  expect(bytes(12_400_000)).toBe("12 MB");
+  expect(dims([20, 40.04, 8])).toBe("20.0 × 40.0 × 8.0 mm");
 });

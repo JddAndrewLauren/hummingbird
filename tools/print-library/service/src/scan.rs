@@ -1,4 +1,5 @@
-//! The scan: every project in the notebook, with what its card shows (#926).
+//! The scan: every project in the notebook, with what its card shows (#926),
+//! its models and sources (#927), and the loose model folders (#927).
 //!
 //! A **project** is an immediate subfolder of the main clone's `projects/`
 //! folder that holds a `README.md` (its write-up); a folder without one, or
@@ -16,6 +17,21 @@
 //!   is on [`SOURCE_EXTENSIONS`].
 //! - **log**, **links**: from the write-up (`crate::writeup`).
 //!
+//! **models** (#927): each model is a file stem (`Model::path`, repo-relative,
+//! no extension); its **formats** are the files in the synced model folder
+//! sharing that stem, sorted by extension, each with its size and
+//! modification time. Its **preview** is the format with the `stl`
+//! extension, if any: STL is the only format the page draws (plan #924, out
+//! of scope: other previews). Models are sorted by path.
+//!
+//! **sources** (#927): the files counted as sources, by repo-relative path.
+//! They live in the main clone, not the synced folder, so the file route
+//! does not serve them; the page only names them.
+//!
+//! **loose** (#927): model files in the synced folder that sit under no
+//! project's folder (a folder outside `projects/`, or a `projects/<x>` with
+//! no write-up), grouped by the folder that holds them, sorted by path.
+//!
 //! **changed** is the newest of the project's last commit in the main clone
 //! (`git log -1 -- projects/<id>`) and the newest modification time of its
 //! model files in the synced folder, in Unix seconds; `None` when neither
@@ -23,7 +39,7 @@
 //! mtime is when it was pulled; model files are ignored by git, so theirs is
 //! the mtime.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -62,6 +78,64 @@ pub struct Project {
     pub counts: Counts,
     /// Unix seconds; see the module header.
     pub changed: Option<i64>,
+    /// The write-up's `## Next step` text; empty when there is none.
+    pub next_step: String,
+    /// The project's models in the synced folder, sorted by path.
+    pub models: Vec<Model>,
+    /// The project's source files in the main clone, sorted by path.
+    pub sources: Vec<Source>,
+}
+
+/// One model: a stem and the files that share it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Model {
+    /// Repo-relative, no extension: `projects/<id>/models/box`.
+    pub path: String,
+    /// The stem's last component: `box`.
+    pub name: String,
+    /// The repo-relative folder holding its files.
+    pub folder: String,
+    /// One per file sharing the stem, sorted by extension.
+    pub formats: Vec<ModelFile>,
+    /// The repo-relative path of its STL, the one format the page draws.
+    pub preview: Option<String>,
+}
+
+/// One file of a model, in the synced model folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelFile {
+    /// The extension, lower-case, without the dot.
+    pub ext: String,
+    /// Repo-relative, with its extension as written: what the file route takes.
+    pub path: String,
+    /// Bytes.
+    pub size: u64,
+    /// Unix seconds.
+    pub modified: Option<i64>,
+}
+
+/// One source file, in the main clone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Source {
+    /// Repo-relative.
+    pub path: String,
+    /// Bytes.
+    pub size: u64,
+}
+
+/// A folder of model files that belongs to no project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LooseFolder {
+    /// Repo-relative.
+    pub path: String,
+    pub models: Vec<Model>,
+}
+
+/// Everything the page reads: the scan route's JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Library {
+    pub projects: Vec<Project>,
+    pub loose: Vec<LooseFolder>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -70,6 +144,29 @@ pub struct Counts {
     pub sources: usize,
     pub log: usize,
     pub links: usize,
+}
+
+/// Scans every project and the loose model folders.
+pub fn library(main_clone: &Path, models: &Path) -> io::Result<Library> {
+    let projects = scan(main_clone, models)?;
+    let owned: Vec<String> = projects.iter().map(|p| format!("{}/", p.path)).collect();
+    let mut loose: BTreeMap<String, Vec<(String, std::path::PathBuf)>> = BTreeMap::new();
+    walk(models, &mut |file, name| {
+        if !is_model(name) {
+            return;
+        }
+        let Some(rel) = relative(models, file) else { return };
+        if owned.iter().any(|prefix| rel.starts_with(prefix.as_str())) {
+            return;
+        }
+        let folder = rel.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default();
+        loose.entry(folder).or_default().push((rel, file.to_path_buf()));
+    });
+    let loose = loose
+        .into_iter()
+        .map(|(path, files)| LooseFolder { path, models: group(files) })
+        .collect();
+    Ok(Library { projects, loose })
 }
 
 /// Scans every project, sorted by id. A missing `projects/` folder is an
@@ -96,21 +193,26 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
         let w = writeup::parse(&text);
         let path = format!("{PROJECTS_DIR}/{id}");
 
-        let mut stems = BTreeSet::new();
+        let mut files = Vec::new();
         let mut newest_model = None;
         walk(&models.join(&path), &mut |file, name| {
             if is_model(name) {
-                let stem = file.with_extension("");
-                stems.insert(stem);
+                if let Some(rel) = relative(models, file) {
+                    files.push((rel, file.to_path_buf()));
+                }
                 newest_model = newest_model.max(mtime(file));
             }
         });
-        let mut sources = 0;
-        walk(&folder, &mut |_, name| {
+        let model_list = group(files);
+        let mut sources = Vec::new();
+        walk(&folder, &mut |file, name| {
             if has_extension(name, SOURCE_EXTENSIONS) {
-                sources += 1;
+                if let Some(rel) = relative(main_clone, file) {
+                    sources.push(Source { path: rel, size: fs::metadata(file).map(|m| m.len()).unwrap_or(0) });
+                }
             }
         });
+        sources.sort_by(|a, b| a.path.cmp(&b.path));
 
         out.push(Project {
             title: w.title.clone().unwrap_or_else(|| id.clone()),
@@ -120,13 +222,52 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
             sections: w.sections,
             words: w.words,
             front_matter: w.front_matter,
-            counts: Counts { models: stems.len(), sources, log: w.log_entries, links: w.links },
+            counts: Counts { models: model_list.len(), sources: sources.len(), log: w.log_entries, links: w.links },
             changed: last_commit(main_clone, &path).max(newest_model),
+            next_step: w.next_step,
+            models: model_list,
+            sources,
             id,
             path,
         });
     }
     Ok(out)
+}
+
+/// Groups model files (repo-relative path, path on disk) into models by
+/// stem, sorted by path, each model's formats sorted by extension.
+fn group(files: Vec<(String, std::path::PathBuf)>) -> Vec<Model> {
+    let mut by_stem: BTreeMap<String, Vec<ModelFile>> = BTreeMap::new();
+    for (rel, disk) in files {
+        let Some((stem, ext)) = rel.rsplit_once('.') else { continue };
+        let meta = fs::metadata(&disk).ok();
+        by_stem.entry(stem.to_string()).or_default().push(ModelFile {
+            ext: ext.to_ascii_lowercase(),
+            size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+            modified: mtime(&disk),
+            path: rel,
+        });
+    }
+    by_stem
+        .into_iter()
+        .map(|(path, mut formats)| {
+            formats.sort_by(|a, b| a.ext.cmp(&b.ext).then(a.path.cmp(&b.path)));
+            let preview = formats.iter().find(|f| f.ext == "stl").map(|f| f.path.clone());
+            let (folder, name) = match path.rsplit_once('/') {
+                Some((f, n)) => (f.to_string(), n.to_string()),
+                None => (String::new(), path.clone()),
+            };
+            Model { path, name, folder, formats, preview }
+        })
+        .collect()
+}
+
+/// `file` relative to `root`, with `/` separators; `None` when it is not
+/// under `root` or a component is not UTF-8.
+fn relative(root: &Path, file: &Path) -> Option<String> {
+    let rel = file.strip_prefix(root).ok()?;
+    let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
+    Some(parts?.join("/"))
 }
 
 /// Calls `visit(path, file_name)` for every file under `dir`, skipping

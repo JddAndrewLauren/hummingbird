@@ -134,13 +134,38 @@ browser.
 A write-up with no front matter, or front matter that is never closed, still
 gets a card with what could be read (`service/src/writeup.rs`).
 
+Since #927 a card also carries a strip of up to four model thumbnails, and
+opens its project: the write-up's header (status, tags, description and
+next step, read-only) over every model as a card (thumbnail, name,
+formats; a model with no STL says so instead). A model is a stem (see the
+glossary); groups come later, so the list is flat. Clicking a model opens
+the **viewer** over the page: orbit and zoom, its size in millimetres (the
+bounding box, in the file's own units), its files with size and age as
+download links, and the project's sources. Below the front page's grid,
+**loose model folders** list model files in the synced folder that sit
+under no project. Where the page is lives in the URL (`?project=<id>`,
+`&model=<stem>`), so back, the wordmark and the breadcrumb all return.
+
+Previews are STL only, drawn with three.js: one offscreen renderer draws
+every thumbnail, one at a time and only as its card nears the screen
+(`page/src/preview.ts`).
+
 **Loopback only.** The service binds `127.0.0.1`, refuses a request whose
 `Host` is not a loopback name with its own port, and refuses a write whose
 `Origin` is not its own page (`service/src/server.rs`). It reads the
 notebook and writes nothing.
 
-The one route: `GET /api/projects`, every project as `service/src/scan.rs`
-describes it, read from disk on every request.
+The routes:
+
+- `GET /api/projects`: every project as `service/src/scan.rs` describes it,
+  with its models and sources, and the loose model folders, read from disk
+  on every request.
+- `GET /api/file/<path>`: one model file from the synced model folder, by
+  its repo-relative path. Read-only (any other method is refused), and it
+  cannot be walked out of that folder: a path with `..`, a root or a NUL
+  (encoded or not), a file that is not a model file, or a link that
+  resolves outside the folder is refused with 403. Sources in the main
+  clone are named on the page, never served.
 
 The page's design tokens (`page/src/design/tokens/`) and webfonts
 (`page/public/fonts/`) are byte-for-byte copies of client/web's, made by
@@ -155,9 +180,9 @@ cd tools/print-library && cargo run --release -- demo     # http://127.0.0.1:492
 `demo` builds a fresh copy of `fixture/` in a new temp folder (a git repo
 dated from `fixture/history.toml`, a synced model folder, a config naming
 them) and serves it. It never reads the real notebook. The fixture is made
-up: one large project with designs, parts, variations and iterations, a few
-flat ones, one write-up with no front matter and one whose front matter is
-never closed.
+up: one large project with designs, parts, variations and iterations (and
+one model with no STL), a few flat ones, one write-up with no front matter,
+one whose front matter is never closed, and two loose model folders.
 
 Two rigs in `docs/agents/rigs.yaml` run the page: `print-library-demo`
 (the fixture, fresh on every start) and `print-library-live` (the

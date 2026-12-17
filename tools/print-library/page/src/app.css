@@ -1,6 +1,7 @@
-/* The print library's page (#926), on the design system's tokens only
+/* The print library's page (#926, #927), on the design system's tokens only
    (src/design/tokens/, copied from client/web under a drift gate). The look
-   follows tools/print-library-prototype's front page. */
+   follows tools/print-library-prototype: its front page, its project page
+   and its viewer sheet. */
 
 button { font: inherit; color: inherit; cursor: pointer; }
 .screen { min-height: 100vh; display: flex; flex-direction: column; }
@@ -10,6 +11,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .wordmark { font: var(--weight-bold) 19px/1 var(--font-display); letter-spacing: var(--tracking-display); color: var(--text-primary);
   padding-right: var(--space-5); border-right: 1px solid var(--border-default); white-space: nowrap; }
 .wordmark span { color: var(--text-brand); }
+a.wordmark { text-decoration: none; }
+a.wordmark:hover span { color: var(--accent-hover); }
 .hb-header-title { flex: 1; min-width: 0; font: var(--type-h1); letter-spacing: var(--tracking-heading); }
 .badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--radius-sm); background: var(--surface-quiet);
   font: var(--type-meta); letter-spacing: var(--tracking-meta); text-transform: uppercase; color: var(--text-secondary); white-space: nowrap; }
@@ -31,7 +34,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--space-6); align-items: start; }
 .card { background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); box-shadow: var(--shadow-1); }
-.project-card { padding: var(--space-6); display: grid; gap: 10px; min-width: 0; }
+.card.interactive { transition: transform var(--dur-fast) var(--ease-hover), box-shadow var(--dur-fast) var(--ease-flit); }
+.card.interactive:hover { transform: translateY(var(--lift-hover)); box-shadow: var(--shadow-2); }
+.card.interactive:active { transform: scale(var(--press-scale)); box-shadow: none; }
+.card.interactive:focus-visible { outline: none; box-shadow: var(--ring-focus); }
+.card.accent { border-color: var(--accent-quiet-border); }
+a.card { display: block; color: inherit; text-decoration: none; }
+.project-card { overflow: hidden; min-width: 0; }
+.project-card .body { padding: var(--space-6); display: grid; gap: 10px; min-width: 0; }
 .project-card .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .project-card h3 { font: var(--type-h3); min-width: 0; overflow-wrap: anywhere; }
 .project-card p { font: var(--type-body-sm); color: var(--text-secondary); }
@@ -55,6 +65,69 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .st-printing { color: var(--stage-progress); background: var(--stage-progress-bg); }
 .st-done { color: var(--stage-done); background: var(--stage-done-bg); }
 .st-shelved, .st-none { color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border-default); }
+
+/* --- thumbnails (#927): drawn from STL by one shared renderer ----------- */
+.thumb { position: relative; aspect-ratio: 1; background: var(--surface-quiet); display: grid; place-items: center; overflow: hidden; color: var(--text-muted); }
+.thumb img { width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity var(--dur-base) var(--ease-flit); }
+.thumb img.ready { opacity: 1; animation: thumb-in var(--dur-base) var(--ease-flit); }
+@keyframes thumb-in { from { opacity: 0; } to { opacity: 1; } }
+.thumb .none { display: grid; gap: 6px; justify-items: center; text-align: center; padding: var(--space-3); }
+.thumb .none svg { stroke-width: 1.5; }
+.thumb .more { position: absolute; inset: 0; display: grid; place-items: center; background: var(--surface-scrim); color: var(--text-inverse);
+  font: var(--weight-bold) 17px/1 var(--font-display); }
+.strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
+
+/* --- inside a project (#927) -------------------------------------------- */
+.crumbs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-bottom: var(--space-6); font: var(--type-body-sm); color: var(--text-muted); }
+.crumbs a { font-weight: var(--weight-semibold); color: var(--text-link); text-decoration: none; }
+.crumbs a:hover { color: var(--text-link-hover); }
+.crumbs b { color: var(--text-primary); font-weight: var(--weight-semibold); }
+.project-head { display: grid; gap: var(--space-5); max-width: 72ch; padding-bottom: var(--space-8); }
+.tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--radius-sm); background: var(--surface-quiet);
+  font: var(--type-body-sm); color: var(--text-secondary); }
+.lead { color: var(--text-secondary); }
+.next-step { padding: var(--space-6); display: grid; gap: 6px; }
+.next-step p { white-space: pre-line; }
+.sect { display: grid; gap: var(--space-4); }
+.models { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-5); }
+.model-card { overflow: hidden; }
+.model-card .info { padding: 10px; display: grid; gap: 6px; border-top: 1px solid var(--border-subtle); }
+.model-card .name { font: var(--weight-semibold) var(--size-body-sm)/1.3 var(--font-sans); overflow-wrap: anywhere; }
+.loose { display: grid; gap: var(--space-6); padding-top: var(--space-11); }
+.loose h2 { font: var(--type-h2); letter-spacing: var(--tracking-heading); }
+.loose > .empty { margin-top: calc(-1 * var(--space-4)); font: var(--type-body-sm); }
+.path { overflow-wrap: anywhere; }
+
+/* --- the viewer sheet (#927) -------------------------------------------- */
+.scrim { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: var(--space-9); background: var(--surface-scrim);
+  animation: scrim-in var(--dur-base) var(--ease-flit); }
+@keyframes scrim-in { from { opacity: 0; } to { opacity: 1; } }
+.sheet { width: min(1180px, 100%); height: min(760px, 100%); display: grid; grid-template-columns: minmax(0, 1fr) 340px; overflow: hidden;
+  background: var(--surface-card); border-radius: var(--radius-2xl); box-shadow: var(--shadow-3); animation: sheet-in var(--dur-slow) var(--ease-out-soft); }
+@keyframes sheet-in { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+.viewer { position: relative; min-height: 0; background: var(--surface-quiet); }
+.viewer canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.viewer canvas:active { cursor: grabbing; }
+.viewer .dims { position: absolute; left: var(--space-6); top: var(--space-5); color: var(--text-secondary); pointer-events: none; }
+.viewer .hint { position: absolute; left: var(--space-6); bottom: var(--space-5); pointer-events: none; }
+.viewer .nopreview { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--text-muted); padding: var(--space-8); }
+.viewer .nopreview p { margin-top: var(--space-3); }
+.aside { padding: var(--space-8); overflow: auto; display: grid; gap: var(--space-7); align-content: start; border-left: 1px solid var(--border-subtle); }
+.aside-head { display: flex; gap: var(--space-3); align-items: flex-start; }
+.aside-head h2 { flex: 1; min-width: 0; font: var(--type-h2); letter-spacing: var(--tracking-heading); overflow-wrap: anywhere; }
+.kv { display: grid; gap: 8px; }
+.kv .r { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; font: var(--type-body-sm); }
+.kv .r > :last-child { text-align: right; }
+.kv a { font-weight: var(--weight-semibold); color: var(--text-link); }
+.kv a:hover { color: var(--text-link-hover); }
+.muted { color: var(--text-muted); }
+
+@media (max-width: 860px) {
+  .scrim { padding: 0; }
+  .sheet { grid-template-columns: 1fr; grid-template-rows: minmax(280px, 55%) 1fr; height: 100%; border-radius: 0; }
+  .aside { border-left: 0; border-top: 1px solid var(--border-subtle); }
+}
 
 @media (max-width: 640px) {
   .hb-header { flex-wrap: wrap; gap: var(--space-3) var(--space-5); }

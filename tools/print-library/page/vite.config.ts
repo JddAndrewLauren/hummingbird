@@ -9,6 +9,9 @@ const api = Number(process.env.PRINT_LIBRARY_API_PORT ?? 4926);
 
 export default defineConfig({
   plugins: [react()],
+  // three.js (#927's thumbnails and viewer) is most of the bundle. The page
+  // is served from loopback and loaded once, so one chunk is fine.
+  build: { chunkSizeWarningLimit: 1200 },
   server: {
     host: "127.0.0.1",
     proxy: { "/api": { target: `http://127.0.0.1:${api}`, headers: { host: `127.0.0.1:${api}` } } },
