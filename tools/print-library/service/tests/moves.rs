@@ -24,7 +24,7 @@ impl Lib {
     fn new() -> Lib {
         let dir = tempfile::tempdir().unwrap();
         let built = fixture::build(&fixture::shipped(), dir.path()).unwrap();
-        let site = Site { main_clone: built.main_clone, models: built.models, page: dir.path().join("no-page"), port: 4926 };
+        let site = Site { main_clone: built.main_clone, models: built.models, page: dir.path().join("no-page"), port: 4926, template: built.project_template };
         Lib { _dir: dir, site }
     }
 
@@ -364,4 +364,28 @@ fn a_stem_that_leaves_the_synced_folder_is_refused_and_never_listed() {
     let at = text.find("secret").map(|i| &text[i.saturating_sub(300)..(i + 80).min(text.len())]);
     assert!(at.is_none(), "an outside file was listed: {at:?}");
     assert!(model(&lib.project("cable-tidy"), "../outside/secret").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_listed_stem_through_a_symlink_that_leaves_the_synced_folder_is_never_listed() {
+    let lib = Lib::new();
+    let outside = lib.site.models.parent().unwrap().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.stl"), "solid x\nendsolid x\n").unwrap();
+    // A folder inside the synced folder that is a symlink to one outside it,
+    // and a model file that is a symlink to a file outside it.
+    std::os::unix::fs::symlink(&outside, lib.site.models.join("linked")).unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.stl"), lib.site.models.join("misc/calibration/alias.stl")).unwrap();
+    fs::write(lib.file("cable-tidy"), "version: 1\nmodels:\n  - path: linked/secret\n    group: null\n  - path: misc/calibration/alias\n    group: null\n").unwrap();
+
+    let all = handle(&lib.site, "GET", "/api/projects", HOST, None);
+    assert_eq!(all.status, 200);
+    let json: Value = serde_json::from_slice(&all.body).unwrap();
+    let cable = lib.project("cable-tidy");
+    for stem in ["linked/secret", "misc/calibration/alias"] {
+        assert!(model(&cable, stem).is_none(), "{stem} was listed");
+    }
+    let listed: Vec<&str> = json["projects"].as_array().unwrap().iter().flat_map(|p| p["models"].as_array().unwrap()).chain(json["loose"].as_array().unwrap().iter().flat_map(|f| f["models"].as_array().unwrap())).map(|m| m["path"].as_str().unwrap()).collect();
+    assert!(!listed.iter().any(|p| p.contains("secret") || p.contains("alias")), "{listed:?}");
 }

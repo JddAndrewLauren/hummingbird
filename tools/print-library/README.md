@@ -353,7 +353,9 @@ The routes:
   written, scanned afresh. Refused: a group into itself or below it,
   anything into where it already is, a model path that is not a plain
   relative path inside the synced folder (422), a stale revision on either
-  side (409). The scan ignores such a path listed in a hand-edited file.
+  side (409). The scan ignores such a path listed in a hand-edited file,
+  and one whose folder or file resolves, through a symlink, outside the
+  synced folder: nothing outside it is ever listed.
 - `GET /api/source/<path>`: a markdown document's raw text and revision
   for the reader's editor, confined like the doc route, with `editable`
   saying whether `PUT` takes it; `PUT` writes its whole text (#931).

@@ -59,7 +59,9 @@
 //! folder holds its files, and a loose model listed by a project is no
 //! longer loose. Its files never move. A listed stem that is not a plain
 //! relative path inside the synced folder (`crate::moves::safe_stem`) is
-//! ignored, so nothing outside that folder is ever listed. If the file that
+//! ignored, and so is one whose folder or file, after resolving symlinks,
+//! lies outside that folder (as the file route checks), so nothing outside
+//! it is ever listed. If the file that
 //! lists a moved-in model stops parsing, it lists nothing, and the model
 //! shows again where its folder puts it.
 //!
@@ -323,12 +325,19 @@ fn project_owned(main_clone: &Path, models: &Path, id: &str, owners: &BTreeMap<S
         };
         walk(&models.join(&path), &mut take);
         // Models this project's file lists from another folder (#930).
+        // A folder or file reached through a symlink that resolves outside
+        // the synced folder is skipped, as the file route refuses it.
+        let root = fs::canonicalize(models).ok();
+        let inside = |p: &Path| root.as_ref().is_some_and(|r| fs::canonicalize(p).is_ok_and(|t| t.starts_with(r)));
         for (stem, _) in owners.iter().filter(|(stem, o)| **o == id && moves::folder_project(stem).as_deref() != Some(id.as_str())) {
             let Some((dir, base)) = stem.rsplit_once('/') else { continue };
+            if !inside(&models.join(dir)) {
+                continue;
+            }
             let Ok(entries) = fs::read_dir(models.join(dir)) else { continue };
             for entry in entries.filter_map(Result::ok) {
                 let Ok(name) = entry.file_name().into_string() else { continue };
-                if name.rsplit_once('.').is_some_and(|(s, _)| s == base) && entry.file_type().is_ok_and(|t| t.is_file()) {
+                if name.rsplit_once('.').is_some_and(|(s, _)| s == base) && entry.file_type().is_ok_and(|t| t.is_file()) && inside(&entry.path()) {
                     take(&entry.path(), &name);
                 }
             }
