@@ -254,8 +254,12 @@ clone or the synced model folder, regardless of case: a second "Bench light"
 gets `bench-light-2` (`service/src/new_project.rs`). Inside a project New
 (and `c`) adds a group or a wanted model instead (#929, below).
 
-**Safe writes.** Every write names the revision of the file the page last
-read, and a file that changed on disk since is never overwritten: the write
+**Safe writes.** Every write names the revision of the file as it was when
+its edit began: when a field or the reader's editor opened, or the status
+was chosen. A redraw while it is open, from a change notice or a reload,
+does not move that revision. Only the page's own writes move it on, so two
+saves in a row are not refused. A file that changed on disk since the edit
+began is never overwritten: the write
 is refused, nothing is written, and the page shows the file as it is now (a
 field edit reads the library again and says so above the page; the reader
 shows the new content, with the unsaved text kept beside it to copy from).

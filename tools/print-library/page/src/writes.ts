@@ -61,9 +61,11 @@ export type WriteupEdit =
   | { field: "title" | "status" | "description" | "next_step"; value: string }
   | { field: "tags"; value: string[] };
 
-/** Rewrites one field of `project`'s write-up, against the revision the scan read. */
-export function editField(project: Project, edit: WriteupEdit): Promise<Source> {
-  return send("PATCH", `/api/writeup/${encodeURIComponent(project.id)}`, { revision: project.revision, ...edit });
+/** Rewrites one field of `project`'s write-up, against `revision`: the
+ * write-up's revision when the edit began (`ProjectPage`'s
+ * `useWriteupBase`), never the one on screen when it is saved. */
+export function editField(project: Pick<Project, "id">, revision: string, edit: WriteupEdit): Promise<Source> {
+  return send("PATCH", `/api/writeup/${encodeURIComponent(project.id)}`, { revision, ...edit });
 }
 
 /** A document's raw text for the reader's editor; `editable` says whether it may be written. */

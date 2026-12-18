@@ -17,7 +17,11 @@
 // (`onEditWriteup`): its title, status, tags, description and next step.
 // Click, type, Enter or click away to save, Escape to cancel; the status is
 // a choice from the write-up's vocabulary and the next step a markdown text
-// box (Cmd/Ctrl+Enter or click away saves it).
+// box (Cmd/Ctrl+Enter or click away saves it). Each save names the
+// write-up's revision as it was when its field opened (or, for the status,
+// when it was chosen), moved on only by this page's own writes
+// (`useWriteupBase`): so a change made on disk while a field is open is
+// refused, never overwritten, and saving two fields in a row is not.
 import { BookOpen, ChevronRight, FilePlus2, FileX2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -65,7 +69,7 @@ export interface ProjectPageProps {
   /** Saves one field of the write-up (#931); absent, nothing is editable.
    * It rejects when the write is refused, and the field puts its old text
    * back. */
-  onEditWriteup?: (edit: WriteupEdit) => Promise<void>;
+  onEditWriteup?: WriteupSave;
 }
 
 /** The star and archive buttons for one thing, or nothing without `onFlag`. */
@@ -157,10 +161,38 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
   );
 }
 
-function WriteupHead({ project: p, readHref, onRead, acts, onEdit }: { project: Project; readHref?: string; onRead?: () => void; acts?: ReactNode; onEdit?: (edit: WriteupEdit) => Promise<void> }) {
+/** Saves one write-up field against `revision`, answering the revision the
+ * write left behind. */
+export type WriteupSave = (edit: WriteupEdit, revision: string) => Promise<string>;
+
+/**
+ * Wraps `onEdit` so each save names the revision its edit began on, moved
+ * on through this page's own writes and nothing else (#931 review). A
+ * write from revision A that leaves B is remembered as A -> B, so an edit
+ * opened on A and saved after it (before the reload draws B) is sent as B.
+ * A revision the page did not write itself is never followed, so an edit
+ * opened before an outside change still names the old one and is refused.
+ */
+export function useWriteupBase(onEdit: WriteupSave | undefined) {
+  const next = useRef(new Map<string, string>());
+  if (!onEdit) return undefined;
+  return async (edit: WriteupEdit, from: string): Promise<void> => {
+    let revision = from;
+    const seen = new Set([revision]);
+    for (let r = next.current.get(revision); r !== undefined && !seen.has(r); r = next.current.get(r)) {
+      seen.add(r);
+      revision = r;
+    }
+    const written = await onEdit(edit, revision);
+    if (written !== revision) next.current.set(revision, written);
+  };
+}
+
+function WriteupHead({ project: p, readHref, onRead, acts, onEdit }: { project: Project; readHref?: string; onRead?: () => void; acts?: ReactNode; onEdit?: WriteupSave }) {
+  const save = useWriteupBase(onEdit);
   return (
     <section className="project-head">
-      {onEdit && <Editable as="h2" label="Title" className="project-title" value={p.title} placeholder="Name this project" onSave={(value) => onEdit({ field: "title", value })} />}
+      {save && <Editable as="h2" label="Title" className="project-title" value={p.title} placeholder="Name this project" base={p.revision} onSave={(value, from) => save({ field: "title", value }, from ?? p.revision)} />}
       <div className="tags">
         {acts}
         {p.tree.archived && <span className="tag">archived</span>}
@@ -170,7 +202,7 @@ function WriteupHead({ project: p, readHref, onRead, acts, onEdit }: { project: 
             aria-label="Status"
             title="The project's status"
             value={p.status ?? ""}
-            onChange={(e) => onEdit({ field: "status", value: e.target.value }).catch(nothing)}
+            onChange={(e) => save!({ field: "status", value: e.target.value }, p.revision).catch(nothing)}
           >
             {p.status === null && <option value="">no status</option>}
             {p.status !== null && !(STATUSES as readonly string[]).includes(p.status) && <option value={p.status}>{p.status}</option>}
@@ -184,7 +216,7 @@ function WriteupHead({ project: p, readHref, onRead, acts, onEdit }: { project: 
           <StatusPill status={p.status} />
         )}
         {onEdit ? (
-          <TagsField tags={p.tags} onSave={(tags) => onEdit({ field: "tags", value: tags })} />
+          <TagsField tags={p.tags} base={p.revision} onSave={(tags, from) => save!({ field: "tags", value: tags }, from)} />
         ) : (
           p.tags.map((t) => (
             <span key={t} className="tag">
@@ -194,7 +226,7 @@ function WriteupHead({ project: p, readHref, onRead, acts, onEdit }: { project: 
         )}
       </div>
       {onEdit ? (
-        <Editable label="Description" className="lead" value={p.description} placeholder="Add a description" onSave={(value) => onEdit({ field: "description", value })} />
+        <Editable label="Description" className="lead" value={p.description} placeholder="Add a description" base={p.revision} onSave={(value, from) => save!({ field: "description", value }, from ?? p.revision)} />
       ) : (
         p.description && <p className="lead">{p.description}</p>
       )}
@@ -216,7 +248,7 @@ function WriteupHead({ project: p, readHref, onRead, acts, onEdit }: { project: 
       {onEdit ? (
         <div className="card accent next-step">
           <span className="hb-meta">Next step</span>
-          <Editable label="Next step" multiline value={p.next_step} placeholder="What to do next — markdown" onSave={(value) => onEdit({ field: "next_step", value })} />
+          <Editable label="Next step" multiline value={p.next_step} placeholder="What to do next — markdown" base={p.revision} onSave={(value, from) => save!({ field: "next_step", value }, from ?? p.revision)} />
         </div>
       ) : (
         p.next_step && (
@@ -387,8 +419,14 @@ function MissingCard({ missing: m }: { missing: Missing }) {
 
 /** The tags as chips, edited as one comma-separated line: click (or Enter)
  * to edit, Enter or click away to save, Escape to cancel. */
-export function TagsField({ tags, onSave }: { tags: string[]; onSave: (tags: string[]) => Promise<void> }) {
+export function TagsField({ tags, base, onSave }: { tags: string[]; base: string; onSave: (tags: string[], from: string) => Promise<void> }) {
   const [draft, setDraft] = useState<string | null>(null);
+  // The revision the field opened on (#931 review): see `useWriteupBase`.
+  const opened = useRef(base);
+  const open = () => {
+    opened.current = base;
+    setDraft(tagsText(tags));
+  };
   const field = useRef<HTMLInputElement>(null);
   const editing = draft !== null;
   useEffect(() => {
@@ -398,7 +436,7 @@ export function TagsField({ tags, onSave }: { tags: string[]; onSave: (tags: str
     if (draft === null) return;
     const next = parseTags(draft);
     setDraft(null);
-    if (tagsText(next) !== tagsText(tags)) onSave(next).catch(nothing);
+    if (tagsText(next) !== tagsText(tags)) onSave(next, opened.current).catch(nothing);
   };
   if (editing) {
     return (
@@ -429,11 +467,11 @@ export function TagsField({ tags, onSave }: { tags: string[]; onSave: (tags: str
       tabIndex={0}
       title="Edit tags"
       aria-label={`Tags: ${tags.length ? tagsText(tags) : "none"}. Edit`}
-      onClick={() => setDraft(tagsText(tags))}
+      onClick={open}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          setDraft(tagsText(tags));
+          open();
         }
       }}
     >

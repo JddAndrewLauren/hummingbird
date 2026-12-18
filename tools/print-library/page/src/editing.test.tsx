@@ -30,12 +30,12 @@ const project: Project = {
   tree: { revision: "absent", error: null, groups: [], wanted: [], missing: [] },
 };
 
-const page = (onEdit?: () => Promise<void>) =>
+const page = (onEdit?: () => Promise<string>) =>
   renderToStaticMarkup(<ProjectPage project={project} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEditWriteup={onEdit} />);
 
 describe("editing a write-up in place", () => {
   it("offers every field as editable", () => {
-    const html = page(async () => {});
+    const html = page(async () => "r1");
     expect(html).toContain('title="Edit title"');
     expect(html).toContain(">Pegboard tool wall</h2>");
     expect(html).toContain('title="Edit description"');
@@ -55,9 +55,9 @@ describe("editing a write-up in place", () => {
   });
 
   it("offers a write-up with no status the empty choice, and keeps an unknown one", () => {
-    const none = renderToStaticMarkup(<ProjectPage project={{ ...project, status: null }} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEditWriteup={async () => {}} />);
+    const none = renderToStaticMarkup(<ProjectPage project={{ ...project, status: null }} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEditWriteup={async () => "r1"} />);
     expect(none).toContain('<option value="" selected="">no status</option>');
-    const odd = renderToStaticMarkup(<ProjectPage project={{ ...project, status: "paused" }} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEditWriteup={async () => {}} />);
+    const odd = renderToStaticMarkup(<ProjectPage project={{ ...project, status: "paused" }} homeHref="/" onHome={() => {}} modelHref={() => "/"} onModel={() => {}} onEditWriteup={async () => "r1"} />);
     expect(odd).toContain('<option value="paused" selected="">paused</option>');
   });
 });

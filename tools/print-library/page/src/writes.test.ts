@@ -15,9 +15,9 @@ function answer(status: number, body: unknown, json = true) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the page's writes", () => {
-  it("names the revision the scan read when it edits a field", async () => {
+  it("names the revision it is given when it edits a field", async () => {
     const fetch = answer(200, { text: "t", revision: "r2" });
-    await expect(editField(project, { field: "status", value: "done" })).resolves.toEqual({ text: "t", revision: "r2" });
+    await expect(editField(project, "abc-12", { field: "status", value: "done" })).resolves.toEqual({ text: "t", revision: "r2" });
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/writeup/herb%20planter");
     expect(init.method).toBe("PATCH");
@@ -36,7 +36,7 @@ describe("the page's writes", () => {
 
   it("reads any other refusal as its text", async () => {
     answer(422, "a title cannot be empty; nothing was written", false);
-    const e = (await editField(project, { field: "title", value: "" }).catch((e: unknown) => e)) as WriteRefused;
+    const e = (await editField(project, "r1", { field: "title", value: "" }).catch((e: unknown) => e)) as WriteRefused;
     expect([e.stale, e.current, e.message]).toEqual([false, null, "a title cannot be empty; nothing was written"]);
   });
 

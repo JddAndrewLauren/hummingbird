@@ -164,11 +164,12 @@ export function App() {
     [route.project, route.group, route.doc, go],
   );
 
-  const editWriteup = (p: Project) => (edit: WriteupEdit) =>
-    editField(p, edit).then(
-      () => {
+  const editWriteup = (p: Project) => (edit: WriteupEdit, revision: string) =>
+    editField(p, revision, edit).then(
+      (written) => {
         setNotice(null);
-        return reload();
+        void reload();
+        return written.revision;
       },
       (e: Error) => {
         if (e instanceof MarkdownRefused && e.stale) {
