@@ -20,3 +20,6 @@ tempfile = "3"
 # Reads and writes each project's `library.yaml` (#929). serde_yaml itself is
 # unmaintained; this is its maintained fork.
 serde_yaml_ng = "0.10"
+# Watches the main clone and the synced model folder for the change stream
+# (#935).
+notify = "9"

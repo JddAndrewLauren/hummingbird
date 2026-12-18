@@ -13,17 +13,23 @@
 import type { Library, Model, Project, Wanted } from "./library";
 import { buildTree, descend, pathTo, type Node, type Tree } from "./tree";
 
-/** What is being moved, and the project it is in now. */
+/**
+ * What is being moved, the project it is in now, and `revision`: that
+ * project's `library.yaml` revision **when the move began** (the picker
+ * opened, the drag started). The move is sent against it, never against a
+ * revision refetched since (#935's live refresh), so an outside edit landing
+ * meanwhile makes the service refuse the move instead of writing over it.
+ */
 export type Thing =
-  | { kind: "group"; project: string; id: string; name: string }
-  | { kind: "model"; project: string | null; path: string; name: string; group: string | null }
-  | { kind: "wanted"; project: string; id: string; name: string; group: string | null };
+  | { kind: "group"; project: string; revision: string; id: string; name: string }
+  | { kind: "model"; project: string | null; revision: string | null; path: string; name: string; group: string | null }
+  | { kind: "wanted"; project: string; revision: string; id: string; name: string; group: string | null };
 
-export const groupThing = (project: Project, node: Node): Thing => ({ kind: "group", project: project.id, id: node.id!, name: node.name });
-export const modelThing = (project: Project, m: Model): Thing => ({ kind: "model", project: project.id, path: m.path, name: m.name, group: m.group });
-export const wantedThing = (project: Project, w: Wanted): Thing => ({ kind: "wanted", project: project.id, id: w.id, name: w.name, group: w.group });
+export const groupThing = (project: Project, node: Node): Thing => ({ kind: "group", project: project.id, revision: project.tree.revision, id: node.id!, name: node.name });
+export const modelThing = (project: Project, m: Model): Thing => ({ kind: "model", project: project.id, revision: project.tree.revision, path: m.path, name: m.name, group: m.group });
+export const wantedThing = (project: Project, w: Wanted): Thing => ({ kind: "wanted", project: project.id, revision: project.tree.revision, id: w.id, name: w.name, group: w.group });
 /** A model in a loose folder: in no project. */
-export const looseThing = (m: Model): Thing => ({ kind: "model", project: null, path: m.path, name: m.name, group: null });
+export const looseThing = (m: Model): Thing => ({ kind: "model", project: null, revision: null, path: m.path, name: m.name, group: null });
 
 /** Whether `thing` may move to `dest` (a node of `tree`, `project`'s). */
 export function canMove(thing: Thing, project: Project, tree: Tree, dest: Node): boolean {

@@ -58,8 +58,9 @@ export interface GroupPatch {
   state?: "current";
 }
 
-export function updateGroup(project: Project, id: string, patch: GroupPatch): Promise<Written> {
-  return send("PATCH", `${base(project)}/groups/${encodeURIComponent(id)}`, { revision: project.tree.revision, ...patch });
+/** `revision` is the one the edit started from (#935), so an outside change since is refused, not overwritten. */
+export function updateGroup(project: Project, id: string, patch: GroupPatch, revision = project.tree.revision): Promise<Written> {
+  return send("PATCH", `${base(project)}/groups/${encodeURIComponent(id)}`, { revision, ...patch });
 }
 
 /** What a flag write names: the project itself, one group, or one model (#932). */
@@ -87,12 +88,13 @@ export interface Moved {
   ids: Record<string, string>;
 }
 
-/** Moves `thing` out of `from` (`null`: a loose model, in no project) to
- * `group` (`null`: the top level) in `to`. Each revision is the one in the
- * project as passed in. */
-export function moveThing(from: Project | null, thing: Thing, to: Project, group: string | null): Promise<Moved> {
+/** Moves `thing` out of its project (none for a loose model) to `group`
+ * (`null`: the top level) in `to`. The source's revision is the one `thing`
+ * captured when the move began (`move.ts`); the destination's is `to`'s, the
+ * place just picked or dropped on. */
+export function moveThing(thing: Thing, to: Project, group: string | null): Promise<Moved> {
   return send<Moved>("POST", "/api/move", {
-    ...(from ? { from: { project: from.id, revision: from.tree.revision } } : {}),
+    ...(thing.project !== null && thing.revision !== null ? { from: { project: thing.project, revision: thing.revision } } : {}),
     ...(thing.kind === "group" ? { group: thing.id } : thing.kind === "wanted" ? { wanted: thing.id } : { model: thing.path }),
     to: { project: to.id, revision: to.tree.revision, group },
   });

@@ -23,6 +23,12 @@
 // moving the page that is open (a group, or a model in the viewer) to
 // another project takes the page with it. A loose model moves into a
 // project from its viewer.
+//
+// Outside edits redraw the page in place (#935, `live.ts`): each change
+// notice refetches the scan and replaces `library` and nothing else, so the
+// route, scroll, open sheets, the Archived switch and anything being typed
+// stay where they are, stars and archive flags changed on disk are drawn
+// afresh, and an open reader reads its document again.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Acts, MoveActs } from "./Acts";
 import { createGroup, createWanted, moveThing, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type Written } from "./api";
@@ -33,6 +39,7 @@ import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
 import { looseThing, modelThing, type Thing } from "./move";
 import { MoveCard } from "./MoveCard";
+import { createRefresher, fetchScanText, watchChanges } from "./live";
 import { Reader } from "./Reader";
 import { SearchCard } from "./SearchCard";
 import { isEditable, isSearchHotkey, type Hit } from "./search";
@@ -69,11 +76,24 @@ export function App() {
   const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [changes, setChanges] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
   const [moving, setMoving] = useState<Thing | null>(null);
 
   useEffect(() => {
-    fetchLibrary().then(setLibrary, (e: Error) => setError(e.message));
+    const refresh = createRefresher(
+      fetchScanText,
+      (text) => {
+        setLibrary(JSON.parse(text) as Library);
+        setError(null);
+      },
+      (e) => setError(e.message),
+    );
+    void refresh();
+    return watchChanges(() => {
+      setChanges((n) => n + 1);
+      void refresh();
+    });
   }, []);
   useEffect(() => applyTheme(theme, false), [theme]);
   useEffect(() => {
@@ -178,8 +198,8 @@ export function App() {
       throw e;
     }
   };
-  const editGroup = async (id: string, patch: GroupPatch) => {
-    if (project) await write(() => updateGroup(project, id, patch));
+  const editGroup = async (id: string, patch: GroupPatch, revision?: string) => {
+    if (project) await write(() => updateGroup(project, id, patch, revision));
   };
   const add = async (r: NewRequest) => {
     if (!project) return;
@@ -218,12 +238,11 @@ export function App() {
   /** Moves `thing` to `group` (`null`: the top level) in project `toId`. */
   const move = async (thing: Thing, toId: string, group: string | null) => {
     setMoving(null);
-    const from = thing.project === null ? null : library?.projects.find((p) => p.id === thing.project);
     const to = library?.projects.find((p) => p.id === toId);
-    if (from === undefined || !to) return;
+    if (!to) return;
     let done: Moved;
     try {
-      done = await write(() => moveThing(from, thing, to, group));
+      done = await write(() => moveThing(thing, to, group));
     } catch {
       return;
     }
@@ -360,7 +379,7 @@ export function App() {
         />
       )}
       {moving && library && <MoveCard library={library} thing={moving} onPick={(place) => void move(moving, place.project.id, place.group)} onClose={() => setMoving(null)} />}
-      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} />}
+      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} changes={changes} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>
   );

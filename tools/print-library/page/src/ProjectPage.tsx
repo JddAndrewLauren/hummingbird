@@ -47,7 +47,8 @@ export interface ProjectPageProps {
   groupHref?: (id: string | null) => string;
   onGroup?: (id: string | null) => void;
   /** Saves a change to a group; absent, nothing is editable. */
-  onEdit?: (id: string, patch: GroupPatch) => Promise<void>;
+  /** `revision` is the one a text edit started from (#935); absent, the project's current one. */
+  onEdit?: (id: string, patch: GroupPatch, revision?: string) => Promise<void>;
   /** A write's outcome worth saying, above the page. */
   notice?: string | null;
   /** The page's URL for the write-up open in the reader, and opening it (#928). */
@@ -166,7 +167,7 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
         <Outline root={tree.root} current={node} open={open} onToggle={toggle} href={hrefOf} onOpen={openNode} drag={drag} />
         <div className="level" data-level={node.id ?? ""}>
           {node.group ? (
-            <GroupHead node={node} onEdit={onEdit} acts={actsOf(onFlag, "group", { group: node.group.id }, node, pickMove && (() => pickMove(groupThing(p, node))))} />
+            <GroupHead node={node} revision={p.tree.revision} onEdit={onEdit} acts={actsOf(onFlag, "group", { group: node.group.id }, node, pickMove && (() => pickMove(groupThing(p, node))))} />
           ) : (
             <WriteupHead project={p} readHref={readHref} onRead={onRead} acts={actsOf(onFlag, "project", {}, p.tree)} />
           )}
@@ -217,14 +218,14 @@ function WriteupHead({ project: p, readHref, onRead, acts }: { project: Project;
 }
 
 /** A group's own header: everything on it is edited where it is shown. */
-function GroupHead({ node, onEdit, acts }: { node: Node; onEdit?: ProjectPageProps["onEdit"]; acts?: ReactNode }) {
+function GroupHead({ node, revision, onEdit, acts }: { node: Node; revision: string; onEdit?: ProjectPageProps["onEdit"]; acts?: ReactNode }) {
   const g = node.group!;
-  const edit = onEdit ? (patch: GroupPatch) => onEdit(g.id, patch) : null;
+  const edit = onEdit ? (patch: GroupPatch, from?: string) => onEdit(g.id, patch, from) : null;
   return (
     <section className="group-head">
       <div className="head-row">
         <KindIcon kind={node.kind} size={20} />
-        {edit ? <Editable as="h2" label="Name" value={g.name} placeholder="Name this group" onSave={(name) => edit({ name })} /> : <h2>{g.name}</h2>}
+        {edit ? <Editable as="h2" label="Name" value={g.name} placeholder="Name this group" base={revision} onSave={(name, from) => edit({ name }, from)} /> : <h2>{g.name}</h2>}
         {edit ? (
           <select className="tag sel" aria-label="Kind" title="What kind of group this is" value={node.kind} onChange={(e) => edit({ kind: e.target.value as GroupPatch["kind"] }).catch(nothing)}>
             {KINDS.map((k) => (
@@ -259,7 +260,7 @@ function GroupHead({ node, onEdit, acts }: { node: Node; onEdit?: ProjectPagePro
         {acts}
       </div>
       {edit ? (
-        <Editable label="Description" multiline className="muted note" value={g.note ?? ""} placeholder="Add a description" onSave={(note) => edit({ note })} />
+        <Editable label="Description" multiline className="muted note" value={g.note ?? ""} placeholder="Add a description" base={revision} onSave={(note, from) => edit({ note }, from)} />
       ) : (
         g.note && <p className="muted note">{g.note}</p>
       )}
