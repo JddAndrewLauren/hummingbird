@@ -3,7 +3,7 @@
 // and age) as download links through the file route, and the project's sources beside it, those in the
 // model's own folder first. Escape, the close button or a click on the
 // scrim closes it; the page beneath never moved. Since #932 `actions` (the
-// model's star and archive) sit beside its name.
+// model's star and archive, and since #930 its Move) sit beside its name.
 import { Box, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ago, bytes, dims } from "./format";
@@ -33,7 +33,8 @@ export function Viewer({ model, project, now, onClose, actions }: ViewerProps) {
   }, [model.preview]);
 
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    // Escape inside the Move picker closes the picker, not this.
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !document.querySelector(".move-card") && onClose();
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
   }, [onClose]);

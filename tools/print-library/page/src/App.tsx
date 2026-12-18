@@ -17,7 +17,13 @@
 // and a model are starred and archived through the same writes (`onFlag`),
 // from cards, headers and the viewer; archiving the page being looked at
 // steps out to its parent, unless archived things are being shown. Whether
-// they are is one switch for the page, the Archived chip's.
+// they are is one switch for the page, the Archived chip's. Since #930 a
+// group, a model or a wanted model is moved through the Move picker (in
+// search's slot) or by dragging, and a move answers each project it wrote;
+// moving the page that is open (a group, or a model in the viewer) to
+// another project takes the page with it. A loose model moves into a
+// project from its viewer.
+//
 // Since #931 the write-up writes too: a project's write-up fields are edited
 // on its page, the reader's Edit writes a document's markdown, and New on
 // the front page starts a project. After each of those the library is read
@@ -28,6 +34,7 @@
 // browser. The queue is read from its own route and handed to the cards and
 // the viewer through `QueueContext`; its writes answer the queue afresh, and
 // one refused because `queue.yaml` changed on disk reloads it and says so.
+//
 // Outside edits redraw the page in place (#935, `live.ts`): each change
 // notice refetches the scan and replaces `library` and nothing else, so the
 // route, scroll, open sheets, the Archived switch and anything being typed
@@ -36,13 +43,15 @@
 // refetched on the same notice, so a hand edit of `queue.yaml` shows up
 // too, and each queue write names the revision drawn when it was clicked.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Acts } from "./Acts";
-import { createGroup, createWanted, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Written } from "./api";
+import { Acts, MoveActs } from "./Acts";
+import { createGroup, createWanted, moveThing, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type Written } from "./api";
 import { starredThings, type StarredThing } from "./flags";
 import { count } from "./format";
 import { Header } from "./Header";
 import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
+import { looseThing, modelThing, type Thing } from "./move";
+import { MoveCard } from "./MoveCard";
 import { createRefresher, fetchScanText, watchChanges } from "./live";
 import { Reader } from "./Reader";
 import { SearchCard } from "./SearchCard";
@@ -98,6 +107,7 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [changes, setChanges] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
+  const [moving, setMoving] = useState<Thing | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [queueOpen, setQueueOpen] = useState(initialQueueOpen);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
@@ -244,10 +254,11 @@ export function App() {
   const project: Project | null = (library && route.project && library.projects.find((p) => p.id === route.project)) || null;
 
   /** Runs a write; swaps the answer in, or reloads after a refusal. */
-  const write = async (run: () => Promise<Written>): Promise<Written> => {
+  const write = async <T extends Written | Moved>(run: () => Promise<T>): Promise<T> => {
     try {
       const done = await run();
-      setLibrary((lib) => lib && { ...lib, projects: lib.projects.map((p) => (p.id === done.project.id ? done.project : p)) });
+      const fresh = "projects" in done ? done.projects : [done.project];
+      setLibrary((lib) => lib && { ...lib, projects: lib.projects.map((p) => fresh.find((f) => f.id === p.id) ?? p) });
       setNotice(null);
       return done;
     } catch (e) {
@@ -293,6 +304,26 @@ export function App() {
   const openStarred = (s: StarredThing) => {
     go({ project: s.project.id, group: s.group, model: null });
     if (s.kind === "model") go({ project: s.project.id, group: s.group, model: s.target });
+  };
+  /** Moves `thing` to `group` (`null`: the top level) in project `toId`. */
+  const move = async (thing: Thing, toId: string, group: string | null) => {
+    setMoving(null);
+    const to = library?.projects.find((p) => p.id === toId);
+    if (!to) return;
+    let done: Moved;
+    try {
+      done = await write(() => moveThing(thing, to, group));
+    } catch {
+      return;
+    }
+    if (toId === thing.project) return;
+    // The page that is open went to another project: follow it there.
+    const follow = (r: Route, state: unknown) => {
+      history.replaceState(state, "", href(r));
+      setRoute(r);
+    };
+    if (thing.kind === "model" && route.model === thing.path) follow({ project: toId, group, model: thing.path }, null);
+    else if (thing.kind === "group" && route.project === thing.project && route.group && done.ids[route.group]) follow({ project: toId, group: done.ids[route.group], model: null }, history.state);
   };
 
   /** Runs a queue write; swaps the answer in, or reloads after a refusal. */
@@ -413,6 +444,8 @@ export function App() {
             onFlag={project.tree.error ? undefined : (target, flags) => void flag(project, target, flags)}
             showArchived={showArchived}
             onShowArchived={() => setShowArchived((v) => !v)}
+            onMove={(thing, dest) => void move(thing, project.id, dest)}
+            onPickMove={setMoving}
           />
         ) : (
           <Shelf
@@ -431,6 +464,7 @@ export function App() {
             showArchived={showArchived}
             onShowArchived={() => setShowArchived((v) => !v)}
             actsFor={(p) => (p.tree.error ? null : actsFor(p))}
+            looseActsFor={(m) => <MoveActs what="model" onMove={() => setMoving(looseThing(m))} />}
           />
         )}
       </main>
@@ -459,18 +493,24 @@ export function App() {
           now={Date.now()}
           onClose={closeModel}
           actions={
-            found.project && !found.project.tree.error ? (
-              <Acts
-                what="model"
-                starred={!!found.model.starred}
-                archived={!!found.model.archived}
-                onStar={(starred) => flag(found.project!, { model: found.model.path }, { starred })}
-                onArchive={(archived) => flag(found.project!, { model: found.model.path }, { archived })}
-              />
-            ) : undefined
+            found.project ? (
+              found.project.tree.error ? undefined : (
+                <Acts
+                  what="model"
+                  starred={!!found.model.starred}
+                  archived={!!found.model.archived}
+                  onStar={(starred) => flag(found.project!, { model: found.model.path }, { starred })}
+                  onArchive={(archived) => flag(found.project!, { model: found.model.path }, { archived })}
+                  onMove={() => setMoving(modelThing(found.project!, found.model))}
+                />
+              )
+            ) : (
+              <MoveActs what="model" onMove={() => setMoving(looseThing(found.model))} />
+            )
           }
         />
       )}
+      {moving && library && <MoveCard library={library} thing={moving} onPick={(place) => void move(moving, place.project.id, place.group)} onClose={() => setMoving(null)} />}
       {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} changes={changes} onWritten={reload} />}
       {creating && <NewProjectCard onCreate={create} onClose={() => setCreating(false)} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
