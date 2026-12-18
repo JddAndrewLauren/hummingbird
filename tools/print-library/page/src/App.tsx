@@ -350,6 +350,7 @@ export function App() {
             showArchived={showArchived}
             onShowArchived={() => setShowArchived((v) => !v)}
             actsFor={(p) => (p.tree.error ? null : actsFor(p))}
+            looseActsFor={(m) => <MoveActs what="model" onMove={() => setMoving(looseThing(m))} />}
           />
         )}
       </main>

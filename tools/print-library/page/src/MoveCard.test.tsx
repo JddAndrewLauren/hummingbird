@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import type { Group, Library, Model, Project } from "./library";
 import { destinations, groupThing } from "./move";
 import { MoveResults } from "./MoveCard";
+import { MoveActs } from "./Acts";
 import { ProjectPage } from "./ProjectPage";
+import { Shelf } from "./Shelf";
 import { buildTree } from "./tree";
 
 const g = (id: string, name: string, kind: string, parent: string | null): Group => ({ id, name, kind, parent, note: null, state: null, status: null });
@@ -65,5 +67,13 @@ describe("the project page", () => {
     expect(page(herb, "sw", false)).not.toContain("Move");
     const broken = { ...herb, tree: { ...herb.tree, error: "does not parse" } };
     expect(page(broken, null, true)).not.toMatch(/aria-label="Move|draggable/);
+  });
+});
+
+describe("the front page", () => {
+  it("offers Move on a loose model's card", () => {
+    const loose = [{ path: "misc/calibration", models: [m("cube-20mm", null)] }];
+    const html = renderToStaticMarkup(<Shelf projects={[herb]} order="nearest" onOrder={nothing} now={0} loose={loose} looseActsFor={() => <MoveActs what="model" onMove={nothing} />} />);
+    expect(html).toMatch(/data-model="projects\/p\/cube-20mm"[^]*aria-label="Move this model"/);
   });
 });
