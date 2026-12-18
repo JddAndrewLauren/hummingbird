@@ -44,6 +44,8 @@ pub struct Built {
     pub config: PathBuf,
     /// The fixture's invented project template, repo-relative (#931).
     pub project_template: Option<String>,
+    /// The commit's ledger (#934), beside the config, outside the notebook.
+    pub ledger: PathBuf,
 }
 
 /// Where the fixture notebook keeps its invented project template (#931).
@@ -156,7 +158,13 @@ pub fn build(source: &Path, dest: &Path) -> Result<Built, FixtureError> {
         body.push_str(&format!("project_template = {t:?}\n"));
     }
     fs::write(&config, body).map_err(io_err("writing config.toml"))?;
-    Ok(Built { main_clone, checkouts, models, config, project_template })
+    // The clone's own author (#934): the page commits as whoever the clone
+    // is configured for, so the fixture names an invented one, unsigned.
+    for (key, value) in [("user.name", "fixture"), ("user.email", "fixture@example.invalid"), ("commit.gpgsign", "false")] {
+        git(&main_clone, &["config", "--local", key, value], None)?;
+    }
+    let ledger = dest.join(crate::commit::LEDGER_FILE);
+    Ok(Built { main_clone, checkouts, models, config, project_template, ledger })
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), FixtureError> {

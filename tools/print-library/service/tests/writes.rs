@@ -19,7 +19,7 @@ fn site() -> (tempfile::TempDir, Site) {
     let dir = tempfile::tempdir().unwrap();
     let built = fixture::build(&fixture::shipped(), dir.path()).unwrap();
     let page = dir.path().join("page");
-    let site = Site { main_clone: built.main_clone, models: built.models, page, port: PORT, template: built.project_template };
+    let site = Site { main_clone: built.main_clone, models: built.models, page, port: PORT, template: built.project_template, ledger: built.ledger };
     (dir, site)
 }
 

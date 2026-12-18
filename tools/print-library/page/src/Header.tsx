@@ -5,7 +5,9 @@
 // and its card hangs from the button. New sits beside it: inside a project
 // it adds a group or a wanted model (#929), on the front page it starts a
 // project (#931). The print queue's button (#933) opens and closes the
-// panel; closed, it shows how many are left to print.
+// panel; closed, it shows how many are left to print. The commit control
+// (#934, `CommitControl`) sits before search.
+import type { ReactNode } from "react";
 import { ChevronRight, Feather, Moon, Printer, Search, Sun } from "lucide-react";
 import { SEARCH_TRIGGER_ID } from "./SearchCard";
 import type { Theme } from "./theme";
@@ -25,9 +27,11 @@ export interface HeaderProps {
   onNew?: () => void;
   /** The print queue's panel (#933): open or not, and what is left to print. */
   queue?: { open: boolean; left: number; onToggle: () => void };
+  /** The commit control (#934). */
+  commit?: ReactNode;
 }
 
-export function Header({ title, badge, homeHref, onHome, theme, onTheme, onSearch, onNew, queue }: HeaderProps) {
+export function Header({ title, badge, homeHref, onHome, theme, onTheme, onSearch, onNew, queue, commit }: HeaderProps) {
   const next = theme === "dark" ? "light" : "dark";
   return (
     <header className="hb-header">
@@ -45,6 +49,7 @@ export function Header({ title, badge, homeHref, onHome, theme, onTheme, onSearc
       </a>
       <h1 className="hb-header-title">{title}</h1>
       {badge !== null && <span className="badge">{badge}</span>}
+      {commit}
       <button type="button" className="iconbtn" id={SEARCH_TRIGGER_ID} onClick={onSearch} title="Search ( / )" aria-label="Search">
         <Search size={18} aria-hidden />
       </button>
