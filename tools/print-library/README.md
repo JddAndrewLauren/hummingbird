@@ -12,6 +12,7 @@ tools/print-library/
   service/       the `print-library` binary
   page/          the page: React + TypeScript + Vite, built into page/dist
   fixture/       an invented library, for the tests and the demo rig
+  install/       the login item: its plist template, install.sh and its test
 ```
 
 CI: `.github/workflows/print-library.yml` runs, on every PR that touches
@@ -20,7 +21,10 @@ this folder (or the web's design tokens and fonts the page copies):
 - in `tools/print-library`: `cargo clippy --workspace --all-targets -- -D
   warnings` and `cargo test --workspace`;
 - in `tools/print-library/page`: `pnpm install --frozen-lockfile`, `pnpm
-  test`, `pnpm run typecheck` and `pnpm run build`.
+  test`, `pnpm run typecheck` and `pnpm run build`;
+- on macOS, in `tools/print-library`: `bash install/test-install.sh` (the
+  install and uninstall against a temporary home folder, and `plutil -lint`
+  on the login item).
 
 Tests run on the invented fixture library, never on the real notebook.
 
@@ -474,6 +478,58 @@ wanted:                   # models with no file yet
   counted, though an archived group still counts what it holds. The scan
   returns archived things, marked.
 - **Models are never moved on disk.** A group is a view over the files.
+
+## Install: start it at login
+
+The installed copy is a macOS login item (a LaunchAgent), installed by hand
+from a checkout, like hummingbird's glance host. No deploy script touches
+it, and it never updates itself: to move it to a newer checkout, install
+again.
+
+1. Write the config (see "Configuration" above) with the real paths. The
+   installed copy reads it at every start, so later edits to it need only a
+   restart (`launchctl kickstart -k gui/$(id -u)/net.twinion.print-library`),
+   not a new install.
+2. If the synced model folder is still empty, run the gather first (see
+   "Gather" above).
+3. From `tools/print-library`:
+
+   ```sh
+   install/install.sh install      # builds, installs, loads, waits for the page
+   ```
+
+   It builds the service (`cargo build --release`) and the page (`pnpm
+   install --frozen-lockfile && pnpm build`), copies both to
+   `~/Library/Application Support/print-library/` (so a later pull, or a
+   pull request's build in the same checkout, never changes the running
+   copy), writes `~/Library/LaunchAgents/net.twinion.print-library.plist`
+   from `install/net.twinion.print-library.plist`, loads it, and waits up
+   to 30 seconds for the page to answer. Then open
+   `http://127.0.0.1:4925/`.
+
+Options: `--port <n>` (default 4925; 4926 and 4927 are refused, being the
+demo and live rigs' ports, so a pull request's build always runs beside the
+installed copy), `--config <path>` (default: `$PRINT_LIBRARY_CONFIG`, else
+`~/.config/print-library/config.toml`; its absolute path goes into the
+plist), `--no-build` (install what `target/release` and `page/dist` already
+hold). The login item passes `--port` itself, so the config's `port` does
+not apply to the installed copy.
+
+Running the install again replaces the one login item and the one installed
+copy: it unloads the old one first, so there is never a second. The log is
+`~/Library/Logs/print-library.log`; if the page does not answer, the install
+prints its end and exits non-zero.
+
+```sh
+install/install.sh uninstall    # unloads it, removes the plist and the installed copy
+```
+
+The uninstall keeps the config and the log, and says so when there was
+nothing to remove. Neither file in `install/` holds a real path: the
+install fills the template's placeholders from your home folder and your
+config. `install/test-install.sh` tests both commands against a temporary
+home folder, with stand-ins for `launchctl` and `curl`, so it never touches
+the machine's own login items.
 
 ## Demo: the fixture library
 

@@ -6,7 +6,9 @@
 # is otherwise gated only per tool. Its triggers match exactly what it
 # guards, so it never looks green on a PR it does not cover (skills.yml's
 # header has the argument). One workflow gates both halves: the service
-# (`service` job) and the page beside it (`page` job, #926).
+# (`service` job) and the page beside it (`page` job, #926), and the login
+# item's install script (`install` job, #936) on macOS, the only platform it
+# targets and the only one with `plutil -lint`.
 #
 # The page's copies of the design tokens and webfonts are pinned to
 # client/web's by `page/src/design/drift.test.ts`, so client/web's token and
@@ -102,3 +104,17 @@ jobs:
 
       - name: page build
         run: pnpm run build
+
+  install:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: tools/print-library
+    steps:
+      - uses: actions/checkout@v4
+
+      # A temporary home folder and stand-ins for launchctl and curl: it
+      # loads nothing into the runner's launchd and builds nothing.
+      - name: install and uninstall, twice each (print-library login item)
+        run: bash install/test-install.sh

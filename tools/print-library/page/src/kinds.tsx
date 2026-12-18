@@ -1,4 +1,4 @@
-// Each kind's glyph (#929), after the prototype's: designs are shapes,
+// Each kind's glyph (#929): designs are shapes,
 // parts a puzzle, variations a split, iterations a history, a plain group a
 // folder; the project's own top level is a project folder.
 import { Folder, FolderKanban, History, Puzzle, Shapes, Split } from "lucide-react";
