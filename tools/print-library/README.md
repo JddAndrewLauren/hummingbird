@@ -288,8 +288,9 @@ The routes:
   new text was kept. An id the destination already uses is replaced; the
   answer gives each moved group's or wanted model's id and the projects
   written, scanned afresh. Refused: a group into itself or below it,
-  anything into where it already is (422), a stale revision on either side
-  (409).
+  anything into where it already is, a model path that is not a plain
+  relative path inside the synced folder (422), a stale revision on either
+  side (409). The scan ignores such a path listed in a hand-edited file.
 - `GET /api/queue` and its writes (#933): `POST /api/queue` `{revision,
   models}` adds, `PATCH /api/queue/<index>` `{revision, qty?, state?}`,
   `DELETE /api/queue/<index>` `{revision}` and `POST

@@ -54,7 +54,11 @@
 //! (`crate::moves::owners`). So a model moved into another project is that
 //! project's model, counted and shown there and not in the project whose
 //! folder holds its files, and a loose model listed by a project is no
-//! longer loose. Its files never move.
+//! longer loose. Its files never move. A listed stem that is not a plain
+//! relative path inside the synced folder (`crate::moves::safe_stem`) is
+//! ignored, so nothing outside that folder is ever listed. If the file that
+//! lists a moved-in model stops parsing, it lists nothing, and the model
+//! shows again where its folder puts it.
 //!
 //! **changed** is the newest of the project's last commit in the main clone
 //! (`git log -1 -- projects/<id>`) and the newest modification time of its
@@ -323,7 +327,9 @@ fn project_owned(main_clone: &Path, models: &Path, id: &str, owners: &BTreeMap<S
         }
         let mut model_list = group(files);
         let stems = model_list.iter().map(|m| m.path.clone()).collect();
-        let (tree, placed) = groups::view(&groups::read(&folder)?, &stems);
+        let (mut tree, placed) = groups::view(&groups::read(&folder)?, &stems);
+        // A listed stem that could leave the synced folder is not reported, even as missing (#930 review).
+        tree.missing.retain(|m| moves::safe_stem(&m.path));
         for m in &mut model_list {
             if let Some(at) = placed.get(&m.path) {
                 (m.group, m.starred, m.archived) = (at.group.clone(), at.starred, at.archived);

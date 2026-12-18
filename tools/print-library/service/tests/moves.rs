@@ -338,3 +338,30 @@ fn a_loose_model_moves_into_a_projects_group_and_is_no_longer_loose() {
     assert_eq!(status, 200, "{json}");
     assert!(model(&lib.project("cable-tidy"), "projects/retired-hook/hook-old").is_some());
 }
+
+#[test]
+fn a_stem_that_leaves_the_synced_folder_is_refused_and_never_listed() {
+    let lib = Lib::new();
+    // A model file outside the synced folder, beside it.
+    let outside = lib.site.models.parent().unwrap().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.stl"), "solid x\nendsolid x\n").unwrap();
+    let before = fs::read(lib.file("cable-tidy")).ok();
+
+    // The move route refuses every such stem and writes nothing.
+    for stem in ["../outside/secret", "/etc/hosts", "projects/cable-tidy/./clip-small", "projects/a\u{0}b"] {
+        let rev = lib.revision("cable-tidy");
+        let (status, json) = lib.post(json!({ "model": stem, "to": { "project": "cable-tidy", "revision": rev, "group": null } }));
+        assert_eq!(status, 422, "{stem:?}: {json}");
+    }
+    assert_eq!(fs::read(lib.file("cable-tidy")).ok(), before);
+
+    // A hand-edited file listing one: the scan ignores it.
+    fs::write(lib.file("cable-tidy"), "version: 1\nmodels:\n  - path: ../outside/secret\n    group: null\n").unwrap();
+    let all = handle(&lib.site, "GET", "/api/projects", HOST, None);
+    assert_eq!(all.status, 200);
+    let text = String::from_utf8(all.body).unwrap();
+    let at = text.find("secret").map(|i| &text[i.saturating_sub(300)..(i + 80).min(text.len())]);
+    assert!(at.is_none(), "an outside file was listed: {at:?}");
+    assert!(model(&lib.project("cable-tidy"), "../outside/secret").is_none());
+}

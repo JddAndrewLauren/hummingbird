@@ -145,7 +145,9 @@ pub fn owners(main_clone: &Path) -> BTreeMap<String, String> {
     let mut listed: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for id in project_ids(main_clone) {
         if let Ok(Read::Ok { file, .. }) = groups::read(&main_clone.join(scan::PROJECTS_DIR).join(&id)) {
-            for m in &file.models {
+            // A stem that could name a path outside the synced folder is never
+            // an owner's: the scan joins listed stems onto that folder.
+            for m in file.models.iter().filter(|m| safe_stem(&m.path)) {
                 let by = listed.entry(m.path.clone()).or_default();
                 if !by.contains(&id) {
                     by.push(id.clone());
@@ -161,6 +163,17 @@ pub fn owners(main_clone: &Path) -> BTreeMap<String, String> {
             (stem, owner)
         })
         .collect()
+}
+
+/// Whether `stem` is a plain relative path inside the synced folder: no
+/// `.` or `..` part, no empty part, no leading root or drive, no NUL or
+/// backslash (#930 review). The move route refuses any other (422), and
+/// [`owners`] skips one listed in a file, so the scan never lists it.
+pub fn safe_stem(stem: &str) -> bool {
+    !stem.is_empty()
+        && !stem.contains(['\0', '\\'])
+        && stem.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && Path::new(stem).components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
 /// The project whose folder holds `stem` (`projects/<id>/...`), if any.
@@ -191,6 +204,9 @@ pub fn apply(main_clone: &Path, req: &MoveRequest) -> Result<Moved, MoveError> {
             Err(MoveError::NoProject(id.to_string()))
         }
     };
+    if let Some(model) = req.model.as_deref().filter(|m| !safe_stem(m)) {
+        return Err(WriteError::Invalid(format!("`{}` is not a model path in the synced folder", model.escape_debug())).into());
+    }
     let dest = req.to.group.as_deref();
     let Some(side) = &req.from else { return place_loose(main_clone, req, dir(&req.to.project)?) };
     let from_dir = dir(&side.project)?;
@@ -610,6 +626,16 @@ mod tests {
         assert!(!cable.join(groups::FILE).exists());
         let said = err.to_string();
         assert!(said.contains("could not be undone") && said.contains(&kept.display().to_string()), "{said}");
+    }
+
+    #[test]
+    fn only_a_plain_relative_stem_is_safe() {
+        for ok in ["misc/cube", "projects/a/b-c.d", "x"] {
+            assert!(safe_stem(ok), "{ok}");
+        }
+        for bad in ["", "../x", "a/../b", "a/./b", "./a", "/etc/x", "a//b", "a/", "a\0b", "a\\..\\b", "..", "."] {
+            assert!(!safe_stem(bad), "{bad:?}");
+        }
     }
 
     #[test]
