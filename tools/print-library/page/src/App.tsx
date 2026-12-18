@@ -23,11 +23,18 @@
 // the front page starts a project. After each of those the library is read
 // again; a refused one reads it again too and says so above the page.
 //
+// The print queue (#933) docks on the right, beside the column holding the
+// header and the page; the header's button opens and closes it, kept in the
+// browser. The queue is read from its own route and handed to the cards and
+// the viewer through `QueueContext`; its writes answer the queue afresh, and
+// one refused because `queue.yaml` changed on disk reloads it and says so.
 // Outside edits redraw the page in place (#935, `live.ts`): each change
 // notice refetches the scan and replaces `library` and nothing else, so the
 // route, scroll, open sheets, the Archived switch and anything being typed
 // stay where they are, stars and archive flags changed on disk are drawn
-// afresh, and an open reader reads its document again.
+// afresh, and an open reader reads its document again. The queue is
+// refetched on the same notice, so a hand edit of `queue.yaml` shows up
+// too, and each queue write names the revision drawn when it was clicked.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Acts } from "./Acts";
 import { createGroup, createWanted, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Written } from "./api";
@@ -42,10 +49,12 @@ import { SearchCard } from "./SearchCard";
 import { isEditable, isSearchHotkey, type Hit } from "./search";
 import { isOrder, type Order } from "./order";
 import { ProjectPage } from "./ProjectPage";
+import { QueuePanel } from "./QueuePanel";
+import { addToQueue, changeRow, clearPrinted, fetchQueue, fetchQueueText, leftToPrint, QueueContext, removeRow, type Queue, type QueueApi } from "./queue";
 import { parseRoute, routeHref, type Route } from "./route";
 import { Shelf } from "./Shelf";
 import { applyTheme, initialTheme, type Theme } from "./theme";
-import { buildTree, nodeFor, pathTo } from "./tree";
+import { buildTree, nodeFor, pathTo, type Tree } from "./tree";
 import { Viewer } from "./Viewer";
 import { NewProjectCard } from "./NewProjectCard";
 import { createProject, editField, WriteRefused as MarkdownRefused, type WriteupEdit } from "./writes";
@@ -61,6 +70,16 @@ const PUSHED = "print-library";
  * closing it goes back past all of them at once. */
 const DOC_ENTRY = /^print-library:doc:(\d+)$/;
 const docEntry = (depth: number) => `print-library:doc:${depth}`;
+
+/** Whether the queue's panel is open, kept in this browser. */
+const QUEUE_OPEN = "print-library:queue-open";
+function initialQueueOpen(): boolean {
+  try {
+    return localStorage.getItem(QUEUE_OPEN) !== "false";
+  } catch {
+    return true;
+  }
+}
 function docDepth(): number {
   const m = typeof history.state === "string" ? DOC_ENTRY.exec(history.state) : null;
   return m ? Number(m[1]) : 0;
@@ -79,6 +98,10 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [changes, setChanges] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
+  const [queue, setQueue] = useState<Queue | null>(null);
+  const [queueOpen, setQueueOpen] = useState(initialQueueOpen);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
 
   // One refresher for the change notices (#935) and the page's own writes
   // (#931): it reads the scan, and redraws only when it changed.
@@ -96,10 +119,17 @@ export function App() {
   );
   const reload = refresh;
   useEffect(() => {
+    const refreshQueue = createRefresher(
+      fetchQueueText,
+      (text) => setQueue(JSON.parse(text) as Queue),
+      (e) => setQueueNotice(`Could not read the queue — ${e.message}.`),
+    );
     void refresh();
+    void refreshQueue();
     return watchChanges(() => {
       setChanges((n) => n + 1);
       void refresh();
+      void refreshQueue();
     });
   }, [refresh]);
   useEffect(() => applyTheme(theme, false), [theme]);
@@ -265,6 +295,44 @@ export function App() {
     if (s.kind === "model") go({ project: s.project.id, group: s.group, model: s.target });
   };
 
+  /** Runs a queue write; swaps the answer in, or reloads after a refusal. */
+  const queueWrite = async (run: () => Promise<Queue>): Promise<void> => {
+    try {
+      setQueue(await run());
+      setQueueNotice(null);
+    } catch (e) {
+      const stale = e instanceof WriteRefused && e.stale;
+      setQueueNotice(stale ? `Not saved — ${(e as Error).message}. Reloaded what is on disk.` : `Not saved — ${(e as Error).message}.`);
+      if (stale) fetchQueue().then(setQueue, () => {});
+      throw e;
+    }
+  };
+  const quiet = (p: Promise<void>): Promise<void> => p.catch(() => {});
+  const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, revision: queue.revision, add: (models, base) => queueWrite(() => addToQueue(base, models)) } : null;
+  const trees = useMemo(() => {
+    const cache = new WeakMap<Project, Tree>();
+    return (p: Project) => {
+      let t = cache.get(p);
+      if (!t) cache.set(p, (t = buildTree(p)));
+      return t;
+    };
+  }, []);
+  const toggleQueue = () => {
+    const next = !queueOpen;
+    setQueueOpen(next);
+    try {
+      localStorage.setItem(QUEUE_OPEN, String(next));
+    } catch {
+      /* kept for this visit only */
+    }
+  };
+  const fold = (key: string) =>
+    setFolded((was) => {
+      const next = new Set(was);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+
   // `c` opens New (inside a project its groups', on the front page a new
   // project's, #931), unless something is being typed.
   useEffect(() => {
@@ -295,7 +363,9 @@ export function App() {
       : `${count(liveProjects.length, "project")} · ${count(totalModels, "model")}`;
 
   return (
-    <div className="screen">
+    <QueueContext.Provider value={queueApi}>
+    <div className={`screen${queueOpen ? " with-queue" : ""}`}>
+      <div className="col">
       <Header
         title={project ? project.title : "Projects"}
         badge={badge}
@@ -305,6 +375,7 @@ export function App() {
         onTheme={toggleTheme}
         onSearch={() => setSearching(true)}
         onNew={project ? () => setAdding(true) : library ? () => setCreating(true) : undefined}
+        queue={queue ? { open: queueOpen, left: leftToPrint(queue.rows), onToggle: toggleQueue } : undefined}
       />
       <main className="main">
         {error ? (
@@ -363,6 +434,23 @@ export function App() {
           />
         )}
       </main>
+      </div>
+      {queueOpen && library && queue && (
+        <QueuePanel
+          library={library}
+          queue={queue}
+          trees={trees}
+          folded={folded}
+          onFold={fold}
+          onChange={queue.error ? undefined : (i, change, base) => quiet(queueWrite(() => changeRow(base, i, change)))}
+          onRemove={queue.error ? undefined : (i, base) => quiet(queueWrite(() => removeRow(base, i)))}
+          onClear={queue.error ? undefined : (base) => void quiet(queueWrite(() => clearPrinted(base)))}
+          projectHref={(p, group) => href({ project: p.id, group, model: null })}
+          onProject={(p, group) => go({ project: p.id, group, model: null })}
+          onModel={openModel}
+          notice={queueNotice}
+        />
+      )}
       {adding && project && tree && !project.tree.error && <NewCard root={tree.root} at={nodeFor(tree, route.group)} onAdd={add} onClose={() => setAdding(false)} />}
       {found && (
         <Viewer
@@ -387,5 +475,6 @@ export function App() {
       {creating && <NewProjectCard onCreate={create} onClose={() => setCreating(false)} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>
+    </QueueContext.Provider>
   );
 }

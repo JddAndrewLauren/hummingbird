@@ -6,13 +6,15 @@
 // thumbnails tops it, the fourth saying how many more there are. Since #932
 // a starred project shows the star beside its title, an archived one is
 // drawn dimmed, the strip skips archived models, and `acts` (star and
-// archive) hangs on its corner.
+// archive) hangs on its corner. Since #933 it says how many of its models
+// are in the print queue.
 import { Box, FileCode, Link, ScrollText } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { StarMark, WithActs } from "./Acts";
 import { liveModels } from "./flags";
 import { ago, count, GROWTH } from "./format";
 import type { Project } from "./library";
+import { InQueue } from "./QueueButton";
 import { Thumb } from "./Thumb";
 import { NEAREST_THE_PRINTER } from "./order";
 
@@ -101,6 +103,7 @@ export function ProjectCard({ project: p, now, href, onOpen, acts }: ProjectCard
           {ago(p.changed, now)}
         </span>
       </div>
+      <InQueue models={liveModels(p)} />
       </div>
     </a>
     </WithActs>

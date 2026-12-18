@@ -4,8 +4,9 @@
 //! Two jobs: gather ([`gather`]) copies model files from the notebook's
 //! checkouts into the synced model folder; serve ([`server`]) answers the
 //! page on loopback with the scan ([`scan`]) of every project, writes
-//! each project's `library.yaml` through [`groups`] (#929), and tells open
-//! pages when the notebook changes ([`watch`], #935). [`fixture`]
+//! each project's `library.yaml` through [`groups`] (#929) and the print
+//! queue through [`queue`] (#933), and tells open pages when the notebook
+//! changes ([`watch`], #935). [`fixture`]
 //! builds the invented library the tests and the demo rig run on. Since
 //! #931 the page also writes markdown: [`edit`] changes one field of a
 //! write-up, [`new_project`] starts a project from the notebook's template,
@@ -21,6 +22,7 @@ pub mod gather;
 pub mod groups;
 pub mod models;
 pub mod new_project;
+pub mod queue;
 pub mod scan;
 pub mod server;
 pub mod watch;

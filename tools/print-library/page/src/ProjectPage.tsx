@@ -10,6 +10,8 @@
 // archived (`onFlag`): from the project's and a group's header and from
 // each card. Archived things are left out unless the Archived chip beside
 // the breadcrumbs shows them, dimmed (`flags.ts` decides the rest).
+// Either head carries "Queue all N" (#933) when the level has printable
+// models below it that are not queued.
 // Pure: it draws what it is given, so the tests render it without a server;
 // `onEdit` absent draws it read-only, and `onFlag` absent draws no actions.
 //
@@ -34,6 +36,7 @@ import { GroupCard } from "./GroupCard";
 import { KindIcon, StatePill } from "./kinds";
 import type { Missing, Model, Project, Wanted } from "./library";
 import { ModelGrid } from "./ModelCard";
+import { QueueAll } from "./QueueButton";
 import { Outline } from "./Outline";
 import { StatusPill } from "./ProjectCard";
 import { buildTree, KIND_WORDS, KINDS, nodeFor, PART_STATUSES, pathTo, type Node } from "./tree";
@@ -150,9 +153,9 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
         <Outline root={tree.root} current={node} open={open} onToggle={toggle} href={hrefOf} onOpen={openNode} />
         <div className="level" data-level={node.id ?? ""}>
           {node.group ? (
-            <GroupHead node={node} revision={p.tree.revision} onEdit={onEdit} acts={actsOf(onFlag, "group", { group: node.group.id }, node)} />
+            <GroupHead node={node} revision={p.tree.revision} onEdit={onEdit} acts={actsOf(onFlag, "group", { group: node.group.id }, node)} extra={<QueueAll tree={tree} node={node} />} />
           ) : (
-            <WriteupHead project={p} readHref={readHref} onRead={onRead} acts={actsOf(onFlag, "project", {}, p.tree)} onEdit={onEditWriteup} />
+            <WriteupHead project={p} readHref={readHref} onRead={onRead} acts={actsOf(onFlag, "project", {}, p.tree)} extra={<QueueAll tree={tree} node={node} />} onEdit={onEditWriteup} />
           )}
           <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} onFlag={onFlag} />
         </div>
@@ -188,7 +191,7 @@ export function useWriteupBase(onEdit: WriteupSave | undefined) {
   };
 }
 
-function WriteupHead({ project: p, readHref, onRead, acts, onEdit }: { project: Project; readHref?: string; onRead?: () => void; acts?: ReactNode; onEdit?: WriteupSave }) {
+function WriteupHead({ project: p, readHref, onRead, acts, extra, onEdit }: { project: Project; readHref?: string; onRead?: () => void; acts?: ReactNode; extra?: ReactNode; onEdit?: WriteupSave }) {
   const save = useWriteupBase(onEdit);
   return (
     <section className="project-head">
@@ -224,6 +227,7 @@ function WriteupHead({ project: p, readHref, onRead, acts, onEdit }: { project: 
             </span>
           ))
         )}
+        {extra}
       </div>
       {onEdit ? (
         <Editable label="Description" className="lead" value={p.description} placeholder="Add a description" base={p.revision} onSave={(value, from) => save!({ field: "description", value }, from ?? p.revision)} />
@@ -263,7 +267,7 @@ function WriteupHead({ project: p, readHref, onRead, acts, onEdit }: { project: 
 }
 
 /** A group's own header: everything on it is edited where it is shown. */
-function GroupHead({ node, revision, onEdit, acts }: { node: Node; revision: string; onEdit?: ProjectPageProps["onEdit"]; acts?: ReactNode }) {
+function GroupHead({ node, revision, onEdit, acts, extra }: { node: Node; revision: string; onEdit?: ProjectPageProps["onEdit"]; acts?: ReactNode; extra?: ReactNode }) {
   const g = node.group!;
   const edit = onEdit ? (patch: GroupPatch, from?: string) => onEdit(g.id, patch, from) : null;
   return (
@@ -302,6 +306,7 @@ function GroupHead({ node, revision, onEdit, acts }: { node: Node; revision: str
           </button>
         )}
         {node.gone && <span className="tag">{node.archived ? "archived" : "inside something archived"}</span>}
+        {extra}
         {acts}
       </div>
       {edit ? (

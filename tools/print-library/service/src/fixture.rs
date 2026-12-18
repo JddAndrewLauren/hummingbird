@@ -1,7 +1,7 @@
 //! Builds a fresh, dated copy of the invented fixture library (#926).
 //!
 //! The fixture (`../fixture/`) is made up: no name, path or content in it
-//! comes from the operator's notebook (plan #924). It is three things:
+//! comes from the operator's notebook (plan #924). It is these:
 //!
 //! - `notebook/`: the notebook's text, copied into a new git repo with one
 //!   commit per project, dated from `history.toml`, then one for its notes
@@ -9,6 +9,7 @@
 //!   (`templates/project.md`, #931);
 //! - `models/`: the synced model folder, copied with each file's
 //!   modification time set from `history.toml`;
+//! - `notebook/queue.yaml` (#933): the print queue, committed last;
 //! - `history.toml`: those dates, chosen so each of the page's three orders
 //!   puts a different project first (its own header says which).
 //!
@@ -135,6 +136,12 @@ pub fn build(source: &Path, dest: &Path) -> Result<Built, FixtureError> {
         add.extend(&notes);
         git(&main_clone, &add, None)?;
         git(&main_clone, &["commit", "-q", "-m", "notes: fixture history"], Some(noon(newest)?))?;
+    }
+    // The print queue (#933) sits at the root; committed too, so the clone stays clean.
+    if main_clone.join(crate::queue::FILE).is_file() {
+        let newest = history.projects.values().map(|d| d.committed.as_str()).max().unwrap_or("1970-01-01");
+        git(&main_clone, &["add", "--", crate::queue::FILE], None)?;
+        git(&main_clone, &["commit", "-q", "-m", "queue: fixture history"], Some(noon(newest)?))?;
     }
 
     let config = dest.join("config.toml");

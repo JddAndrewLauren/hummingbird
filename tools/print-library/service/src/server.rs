@@ -11,10 +11,11 @@
 //! - it refuses (403) any request that could write (anything but `GET`,
 //!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
-//! It writes each project's `library.yaml` (#929, #932) and markdown in the main
-//! clone (#931): a write-up's fields, a write-up's or a note's whole text,
-//! and a new project's write-up. Every write obeys the safe-write rule
-//! (`crate::groups`, `crate::files`). It holds no
+//! It writes each project's `library.yaml` (#929, #932), the notebook's
+//! `queue.yaml` (#933) and markdown in the main clone (#931): a write-up's
+//! fields, a write-up's or a note's whole text, and a new project's
+//! write-up. Every write obeys the safe-write rule (`crate::groups`,
+//! `crate::queue`, `crate::files`). It holds no
 //! hummingbird token and never calls the authority.
 //!
 //! Routes:
@@ -51,6 +52,15 @@
 //!   read (nothing is written either way: the page reloads); 404 for a
 //!   project or group that is not there; 422 for a request that is wrong;
 //!   413 for a body over [`MAX_BODY`].
+//! - The queue (#933): `GET /api/queue` answers `crate::queue::Queue`; each
+//!   write is a JSON body naming the queue's `revision`, answering
+//!   `{"queue": <the queue, read afresh>}`. The rules are `crate::queue`'s:
+//!   - `POST /api/queue` `{revision, models: [stem, ...]}` adds;
+//!   - `PATCH /api/queue/<index>` `{revision, qty?, state?}`;
+//!   - `DELETE /api/queue/<index>` `{revision}`;
+//!   - `POST /api/queue/clear-printed` `{revision}`.
+//!
+//!   Statuses as for the group writes, 404 being a row that is not there.
 //! - `GET /api/source/<path>`: a markdown document's raw text for editing
 //!   (#931), as `{"path", "text", "revision", "editable"}`, confined like
 //!   the doc route. `editable` is whether `PUT` takes it: a write-up
@@ -95,7 +105,7 @@ use serde_json::json;
 use crate::edit::{self, Field};
 use crate::files::{self, WriteError};
 use crate::new_project::{self, NewError};
-use crate::{groups, scan};
+use crate::{groups, queue, scan};
 use crate::watch::{self, Hub};
 
 /// The change stream's content type: an answer with it is a stream to hold
@@ -222,6 +232,9 @@ pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>
             return Reply::text(405, "method not allowed: documents are read-only here");
         }
         return document(&site.main_clone, rel);
+    }
+    if let Some(rest) = path.strip_prefix("/api/queue").filter(|r| r.is_empty() || r.starts_with('/')) {
+        return queue_route(site, method, rest, body);
     }
     if let Some(rest) = path.strip_prefix("/api/projects/") {
         return group_write(site, method, rest, body);
@@ -471,6 +484,70 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         }
         Ok(None) => Reply::text(404, "no such project"),
         Err(e) => Reply::text(500, &format!("scan failed: {e}")),
+    }
+}
+
+/// The queue's routes (#933), `rest` being the path after `/api/queue`.
+fn queue_route(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
+    #[derive(serde::Deserialize)]
+    struct Add {
+        revision: String,
+        models: Vec<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Base {
+        revision: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Patch {
+        revision: String,
+        #[serde(flatten)]
+        change: queue::RowPatch,
+    }
+    fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
+        serde_json::from_slice(body).map_err(|e| Reply::text(422, &format!("the request body is wrong: {e}")))
+    }
+    let (main, models) = (&site.main_clone, &site.models);
+    if matches!((method, rest), ("GET" | "HEAD", "")) {
+        return match queue::read(main, models) {
+            Ok(q) => Reply { status: 200, content_type: "application/json", body: serde_json::to_vec(&q).expect("the queue always serializes") },
+            Err(e) => Reply::text(500, &format!("reading {}: {e}", queue::FILE)),
+        };
+    }
+    if body.len() > MAX_BODY {
+        return Reply::text(413, "the request body is too large");
+    }
+    let row = rest.strip_prefix('/').filter(|r| !r.is_empty() && *r != "clear-printed");
+    let done = match (method, rest, row) {
+        ("POST", "", _) => parse::<Add>(body).map(|b| (201, queue::add(main, models, &b.revision, &b.models))),
+        ("POST", "/clear-printed", _) => parse::<Base>(body).map(|b| (200, queue::clear_printed(main, &b.revision))),
+        ("PATCH" | "DELETE", _, Some(row)) => {
+            let Some(i) = row.parse::<usize>().ok() else { return Reply::text(404, "no such row") };
+            if method == "PATCH" {
+                parse::<Patch>(body).map(|b| (200, queue::update(main, &b.revision, i, b.change)))
+            } else {
+                parse::<Base>(body).map(|b| (200, queue::remove(main, &b.revision, i)))
+            }
+        }
+        (_, "" | "/clear-printed", _) => return Reply::text(405, "method not allowed"),
+        _ => return Reply::text(404, "no such route"),
+    };
+    let status = match done {
+        Err(reply) => return reply,
+        Ok((status, Ok(()))) => status,
+        Ok((_, Err(e))) => {
+            let status = match e {
+                queue::WriteError::Stale | queue::WriteError::Broken(_) => 409,
+                queue::WriteError::NoRow(_) => 404,
+                queue::WriteError::Invalid(_) => 422,
+                queue::WriteError::Io(_) => 500,
+            };
+            return Reply::text(status, &e.to_string());
+        }
+    };
+    match queue::read(main, models) {
+        Ok(q) => Reply { status, content_type: "application/json", body: serde_json::json!({ "queue": q }).to_string().into_bytes() },
+        Err(e) => Reply::text(500, &format!("reading {}: {e}", queue::FILE)),
     }
 }
 
