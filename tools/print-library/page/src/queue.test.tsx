@@ -1,0 +1,250 @@
+// The print queue on the page (#933): what is printable, what "Queue all"
+// adds, the panel's grouping and order, the header's count, and the
+// buttons on the cards. Server-rendered, so no DOM and no service.
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { GroupCard } from "./GroupCard";
+import { Header } from "./Header";
+import type { Group, Library, Model, Project } from "./library";
+import { ModelCard } from "./ModelCard";
+import { ProjectCard } from "./ProjectCard";
+import { ProjectPage } from "./ProjectPage";
+import { QueuePanel } from "./QueuePanel";
+import { isPrintable, leftToPrint, nextState, panelGroups, QueueContext, queueAll, rowFor, type Queue, type QueueApi, type Row } from "./queue";
+import { buildTree, nodeFor } from "./tree";
+
+const dir = "projects/herb-planter/designs";
+const model = (name: string, group: string | null, exts: string[] = ["stl"], d = dir): Model => ({
+  path: `${d}/${name}`,
+  name,
+  folder: d,
+  formats: exts.map((ext) => ({ ext, path: `${d}/${name}.${ext}`, size: 100, modified: null })),
+  preview: exts.includes("stl") ? `${d}/${name}.stl` : null,
+  group,
+});
+const g = (id: string, name: string, kind: string, parent: string | null, more: Partial<Group> = {}): Group => ({ id, name, kind, parent, note: null, state: null, status: null, ...more });
+
+const herb: Project = {
+  id: "herb-planter",
+  path: "projects/herb-planter",
+  title: "Modular herb planter",
+  status: "designing",
+  tags: [],
+  description: "",
+  sections: [],
+  words: 0,
+  front_matter: "ok",
+  counts: { models: 7, sources: 0, log: 0, links: 0 },
+  changed: null,
+  next_step: "",
+  models: [
+    model("pot-90mm", "v90"),
+    model("pot-110mm", "v110", ["3mf", "stl"]),
+    model("lid", "pot", ["step"]),
+    model("drip-tray-v1", "i1"),
+    model("drip-tray-v2", "i2"),
+    model("pot-plain", "pl"),
+    model("print", null, ["gcode"]),
+  ],
+  sources: [],
+  tree: {
+    revision: "r1",
+    error: null,
+    groups: [
+      g("sw", "Self-watering", "design", null),
+      g("pl", "Plain", "design", null),
+      g("pot", "Pot", "part", "sw"),
+      g("v90", "90 mm", "variation", "pot"),
+      g("v110", "110 mm", "variation", "pot"),
+      g("tray", "Drip tray", "part", "sw"),
+      g("i1", "v1", "iteration", "tray", { state: "superseded" }),
+      g("i2", "v2", "iteration", "tray", { state: "current" }),
+    ],
+    wanted: [],
+    missing: [],
+  },
+};
+const cable: Project = { ...herb, id: "cable-tidy", path: "projects/cable-tidy", title: "Cable tidy", status: "printing", models: [model("clip", null, ["stl"], "projects/cable-tidy")], tree: { ...herb.tree, groups: [] } };
+const library: Library = { projects: [cable, herb], loose: [{ path: "misc", models: [model("cube", null, ["stl"], "misc")] }], notes: [] };
+
+const row = (m: string, qty = 1, state = "queued", missing = false): Row => ({ model: m, qty, state, missing });
+const rows: Row[] = [
+  row(`${dir}/pot-110mm`, 1, "queued"),
+  row(`${dir}/drip-tray-v2`, 2, "printing"),
+  row("projects/cable-tidy/clip", 4),
+  row(`${dir}/pot-plain`, 1, "printed"),
+  row(`${dir}/saucer`, 1, "queued", true),
+  row(`${dir}/pot-90mm`, 3, "printing"),
+];
+const queue: Queue = { revision: "q1", error: null, rows };
+const trees = (p: Project) => buildTree(p);
+const api = (rs: Row[] = rows): QueueApi => ({ rows: rs, revision: "q1", add: async () => {} });
+
+describe("the queue's reading", () => {
+  it("cycles queued, printing, printed, and an unknown state starts over", () => {
+    expect(["queued", "printing", "printed", "lost"].map(nextState)).toEqual(["printing", "printed", "queued", "queued"]);
+  });
+
+  it("counts a mesh or a sliced print as printable, a CAD file not", () => {
+    const by = (name: string) => herb.models.find((m) => m.name === name)!;
+    expect(isPrintable(by("pot-110mm"))).toBe(true);
+    expect(isPrintable(by("print"))).toBe(true);
+    expect(isPrintable(by("lid"))).toBe(false);
+  });
+
+  it("leaves printed rows out of what is left to print", () => {
+    expect(leftToPrint(rows)).toBe(1 + 2 + 4 + 1 + 3);
+    expect(rowFor(rows, `${dir}/pot-plain`)).toBeUndefined();
+  });
+
+  it("queues all the printable, unqueued, non-superseded models below a group and nothing else", () => {
+    const tree = buildTree(herb);
+    const names = (id: string | null) => queueAll(tree, nodeFor(tree, id), rows).map((m) => m.name);
+    // Self-watering: pot-110mm, drip-tray-v2 and pot-90mm are queued; lid is
+    // a STEP file; drip-tray-v1 is a superseded iteration.
+    expect(names("sw")).toEqual([]);
+    expect(names("tray")).toEqual([]);
+    // pot-plain's only row is printed, so it is not queued; print is a sliced file.
+    expect(names(null)).toEqual(["print", "pot-plain"]);
+    expect(queueAll(tree, nodeFor(tree, "sw"), []).map((m) => m.name)).toEqual(["pot-90mm", "pot-110mm", "drip-tray-v2"]);
+  });
+
+  it("skips archived models and models inside an archived group, even while archived things are shown", () => {
+    const archivedHerb: Project = {
+      ...herb,
+      models: herb.models.map((m) => (m.name === "pot-110mm" ? { ...m, archived: true } : m)),
+      tree: { ...herb.tree, groups: herb.tree.groups.map((x) => (x.id === "tray" ? { ...x, archived: true } : x)) },
+    };
+    for (const shown of [false, true]) {
+      const tree = buildTree(archivedHerb, shown);
+      expect(queueAll(tree, nodeFor(tree, "sw"), []).map((m) => m.name)).toEqual(["pot-90mm"]);
+      // Queue all on the archived group itself adds nothing.
+      expect(queueAll(tree, nodeFor(tree, "tray"), [])).toEqual([]);
+    }
+  });
+
+  it("groups rows by project, sub-heads them by top-level group, printing first and printed last", () => {
+    const groups = panelGroups(library, trees, rows);
+    expect(groups.map((x) => x.key)).toEqual(["herb-planter", "cable-tidy"]);
+    const [h, c] = groups;
+    expect(h.subs.map((s) => s.group?.name ?? null)).toEqual(["Self-watering", "Plain", null]);
+    expect(h.subs[0].rows.map((r) => [r.name, r.row.state, r.rest.join(" › ")])).toEqual([
+      ["drip-tray-v2", "printing", "Drip tray › v2"],
+      ["pot-90mm", "printing", "Pot › 90 mm"],
+      ["pot-110mm", "queued", "Pot › 110 mm"],
+    ]);
+    // The missing row sits at its project's top level, with no model...
+    expect(h.subs[2].rows.map((r) => [r.name, r.model, r.index])).toEqual([["saucer", null, 4]]);
+    // ...unless its library.yaml entry places it in a group.
+    const placed = { ...herb, tree: { ...herb.tree, missing: [{ path: `${dir}/saucer`, name: "Saucer", group: "pl" }] } };
+    const [p] = panelGroups({ ...library, projects: [placed] }, trees, [row(`${dir}/saucer`, 1, "queued", true)]);
+    expect(p.subs.map((s) => [s.group?.name, s.rows.map((r) => r.name)])).toEqual([["Plain", ["saucer"]]]);
+    expect(c.subs.map((s) => s.rows.map((r) => r.name))).toEqual([["clip"]]);
+  });
+
+  it("gives a row to the project whose scan lists its model, before the one its path names", () => {
+    const moved = model("clip", null, ["stl"], "projects/cable-tidy");
+    const owner = { ...herb, models: [...herb.models, moved] };
+    const without = { ...cable, models: [] };
+    const [g] = panelGroups({ ...library, projects: [without, owner] }, trees, [row("projects/cable-tidy/clip")]);
+    expect(g.key).toBe("herb-planter");
+  });
+
+  it("puts a loose folder's model under its folder", () => {
+    const [f] = panelGroups(library, trees, [row("misc/cube")]);
+    expect([f.key, f.title, f.project, f.subs[0].rows[0].model?.name]).toEqual(["misc", "misc", null, "cube"]);
+  });
+});
+
+const panel = (folded: string[] = [], q: Queue = queue) =>
+  renderToStaticMarkup(
+    <QueuePanel
+      library={library}
+      queue={q}
+      trees={trees}
+      folded={new Set(folded)}
+      onFold={() => {}}
+      onChange={async () => {}}
+      onRemove={async () => {}}
+      onClear={() => {}}
+      projectHref={(p, group) => `?project=${p.id}${group ? `&group=${group}` : ""}`}
+      onProject={() => {}}
+      onModel={() => {}}
+    />,
+  );
+
+describe("the panel", () => {
+  it("draws every row with its stepper, state and remove, the printed one struck", () => {
+    const html = panel();
+    expect(html).toContain("11 to print · 2 projects");
+    expect(html.match(/data-queue-row=/g)).toHaveLength(6);
+    expect(html).toMatch(/class="q-row printed" data-queue-row="[^"]*pot-plain"/);
+    expect(html).toMatch(/class="q-row queued missing" data-queue-row="[^"]*saucer"/);
+    expect(html).toContain("file is gone — kept in queue.yaml");
+    expect(html).toMatch(/data-queue-sub="sw"[^>]*>.*Self-watering · 6/);
+    expect(html).toContain("5 printing · 2 queued · 1 printed");
+  });
+
+  it("keeps a folded project group folded: its header stays, its rows go", () => {
+    const html = panel(["herb-planter"]);
+    expect(html).toMatch(/data-queue-group="herb-planter" data-folded="true"/);
+    expect(html.match(/data-queue-row=/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="Expand Modular herb planter"');
+  });
+
+  it("offers Clear printed only when a row is printed", () => {
+    expect(panel()).not.toMatch(/<button[^>]*disabled=""[^>]*>Clear printed/);
+    expect(panel([], { ...queue, rows: rows.filter((r) => r.state !== "printed") })).toMatch(/<button[^>]*disabled=""[^>]*>Clear printed/);
+  });
+
+  it("says when the queue cannot be read", () => {
+    expect(panel([], { revision: "x", error: "queue.yaml is version 7", rows: [] })).toContain("cannot be read — queue.yaml is version 7");
+  });
+});
+
+describe("the header's button", () => {
+  const header = (open: boolean, left: number) =>
+    renderToStaticMarkup(<Header title="Projects" badge={null} homeHref="/" onHome={() => {}} theme="light" onTheme={() => {}} onSearch={() => {}} queue={{ open, left, onToggle: () => {} }} />);
+
+  it("shows how many are left to print while the panel is closed", () => {
+    expect(header(false, 11)).toMatch(/data-queue-toggle[^>]*aria-expanded="false"[^]*<b data-left="true">11<\/b>/);
+    expect(header(true, 11)).not.toContain("data-left");
+    expect(header(false, 0)).not.toContain("data-left");
+  });
+});
+
+describe("the queue on the cards", () => {
+  const card = (m: Model, rs?: Row[]) => {
+    const el = <ModelCard model={m} href="#" onOpen={() => {}} />;
+    return renderToStaticMarkup(rs ? <QueueContext.Provider value={api(rs)}>{el}</QueueContext.Provider> : el);
+  };
+  const by = (name: string) => herb.models.find((m) => m.name === name)!;
+
+  it("offers Add to queue on a printable model, says so once queued, and nothing without a queue", () => {
+    expect(card(by("pot-plain"), rows)).toContain("Add to queue");
+    expect(card(by("pot-110mm"), rows)).toContain("In the queue · 1");
+    expect(card(by("lid"), rows)).toContain("Not printable as it is");
+    expect(card(by("pot-110mm"))).not.toContain("queue");
+  });
+
+  it("counts what a project and a group have left to print", () => {
+    const tree = buildTree(herb);
+    const wrap = (el: React.ReactNode) => renderToStaticMarkup(<QueueContext.Provider value={api()}>{el}</QueueContext.Provider>);
+    expect(wrap(<ProjectCard project={herb} now={0} href="#" onOpen={() => {}} />)).toContain("6 in the queue");
+    expect(wrap(<GroupCard node={nodeFor(tree, "pot")} href="#" onOpen={() => {}} />)).toContain("4 in the queue");
+    expect(wrap(<GroupCard node={nodeFor(tree, "pl")} href="#" onOpen={() => {}} />)).not.toContain("in the queue");
+  });
+
+  it("offers Queue all on a level with printable unqueued models, and not where there are none", () => {
+    const page = (group: string | null, rs: Row[]) =>
+      renderToStaticMarkup(
+        <QueueContext.Provider value={api(rs)}>
+          <ProjectPage project={herb} homeHref="/" onHome={() => {}} modelHref={() => "#"} onModel={() => {}} group={group} />
+        </QueueContext.Provider>,
+      );
+    expect(page("sw", [])).toContain("Queue all 3");
+    expect(page("sw", rows)).not.toContain("Queue all");
+    expect(page(null, rows)).toContain("Queue all 2");
+  });
+
+});

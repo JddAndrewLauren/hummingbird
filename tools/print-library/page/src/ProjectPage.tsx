@@ -14,6 +14,9 @@
 // among a card's actions (and a group's header's) opens the picker, and a
 // card carried onto a row of the outline or another group's card lands
 // there (`drag.ts`).
+//
+// Either head carries "Queue all N" (#933) when the level has printable
+// models below it that are not queued.
 // Pure: it draws what it is given, so the tests render it without a server;
 // `onEdit` absent draws it read-only, `onFlag` absent draws no star or
 // archive, and `onMove` absent offers no move.
@@ -32,6 +35,7 @@ import { KindIcon, StatePill } from "./kinds";
 import type { Missing, Model, Project, Wanted } from "./library";
 import { ModelGrid } from "./ModelCard";
 import { canMove, groupThing, modelThing, wantedThing, type Thing } from "./move";
+import { QueueAll } from "./QueueButton";
 import { Outline } from "./Outline";
 import { StatusPill } from "./ProjectCard";
 import { buildTree, KIND_WORDS, KINDS, nodeFor, PART_STATUSES, pathTo, type Node } from "./tree";
@@ -167,9 +171,9 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
         <Outline root={tree.root} current={node} open={open} onToggle={toggle} href={hrefOf} onOpen={openNode} drag={drag} />
         <div className="level" data-level={node.id ?? ""}>
           {node.group ? (
-            <GroupHead node={node} revision={p.tree.revision} onEdit={onEdit} acts={actsOf(onFlag, "group", { group: node.group.id }, node, pickMove && (() => pickMove(groupThing(p, node))))} />
+            <GroupHead node={node} revision={p.tree.revision} onEdit={onEdit} acts={actsOf(onFlag, "group", { group: node.group.id }, node, pickMove && (() => pickMove(groupThing(p, node))))} extra={<QueueAll tree={tree} node={node} />} />
           ) : (
-            <WriteupHead project={p} readHref={readHref} onRead={onRead} acts={actsOf(onFlag, "project", {}, p.tree)} />
+            <WriteupHead project={p} readHref={readHref} onRead={onRead} acts={actsOf(onFlag, "project", {}, p.tree)} extra={<QueueAll tree={tree} node={node} />} />
           )}
           <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} onFlag={onFlag} project={p} drag={drag} onPickMove={pickMove} />
         </div>
@@ -178,7 +182,7 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
   );
 }
 
-function WriteupHead({ project: p, readHref, onRead, acts }: { project: Project; readHref?: string; onRead?: () => void; acts?: ReactNode }) {
+function WriteupHead({ project: p, readHref, onRead, acts, extra }: { project: Project; readHref?: string; onRead?: () => void; acts?: ReactNode; extra?: ReactNode }) {
   return (
     <section className="project-head">
       <div className="tags">
@@ -190,6 +194,7 @@ function WriteupHead({ project: p, readHref, onRead, acts }: { project: Project;
             {t}
           </span>
         ))}
+        {extra}
       </div>
       {p.description && <p className="lead">{p.description}</p>}
       {readHref && onRead && (
@@ -218,7 +223,7 @@ function WriteupHead({ project: p, readHref, onRead, acts }: { project: Project;
 }
 
 /** A group's own header: everything on it is edited where it is shown. */
-function GroupHead({ node, revision, onEdit, acts }: { node: Node; revision: string; onEdit?: ProjectPageProps["onEdit"]; acts?: ReactNode }) {
+function GroupHead({ node, revision, onEdit, acts, extra }: { node: Node; revision: string; onEdit?: ProjectPageProps["onEdit"]; acts?: ReactNode; extra?: ReactNode }) {
   const g = node.group!;
   const edit = onEdit ? (patch: GroupPatch, from?: string) => onEdit(g.id, patch, from) : null;
   return (
@@ -257,6 +262,7 @@ function GroupHead({ node, revision, onEdit, acts }: { node: Node; revision: str
           </button>
         )}
         {node.gone && <span className="tag">{node.archived ? "archived" : "inside something archived"}</span>}
+        {extra}
         {acts}
       </div>
       {edit ? (

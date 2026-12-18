@@ -1,0 +1,199 @@
+// The print queue (#933): what the service's queue routes answer
+// (`../../service/src/queue.rs`, the notebook's `queue.yaml`), the writes
+// that change it, and the pure reading of it the page draws: which models
+// are printable, what is left to print, what a group's "Queue all" adds,
+// and the panel's rows grouped by project and sub-headed by top-level
+// group. The queue is the library's own; nothing here is a hummingbird item.
+//
+// Each write names the queue's revision as the page last read it; when the
+// file changed on disk since, the service refuses it (`WriteRefused.stale`)
+// and the page reloads the queue. Each write answers the queue afresh.
+import { createContext } from "react";
+import { WriteRefused } from "./api";
+import type { Library, Model, Project } from "./library";
+import { modelsBelow, pathTo, superseded, type Node, type Tree } from "./tree";
+
+export const STATES = ["queued", "printing", "printed"] as const;
+export type State = (typeof STATES)[number];
+
+/** The extensions that make a model printable: meshes and sliced prints. */
+export const PRINTABLE = ["stl", "3mf", "obj", "ply", "amf", "gcode", "bgcode"];
+
+export interface Row {
+  /** Repo-relative stem, as a model's `path`. */
+  model: string;
+  qty: number;
+  state: string;
+  /** The model has no file any more; the row is kept. */
+  missing: boolean;
+}
+
+export interface Queue {
+  /** What a write names, so a file changed on disk since is never overwritten. */
+  revision: string;
+  /** Why `queue.yaml` cannot be read; while set, writes are refused. */
+  error: string | null;
+  /** In the file's order; a row's index is what a change names. */
+  rows: Row[];
+}
+
+export const EMPTY: Queue = { revision: "absent", error: null, rows: [] };
+
+export async function fetchQueue(): Promise<Queue> {
+  const res = await fetch("/api/queue", { headers: { accept: "application/json" } });
+  if (!res.ok) throw new Error(`the queue answered ${res.status}`);
+  return (await res.json()) as Queue;
+}
+
+/** The queue's answer as text, for the live refetch (`live.ts`). */
+export async function fetchQueueText(): Promise<string> {
+  const res = await fetch("/api/queue", { headers: { accept: "application/json" } });
+  if (!res.ok) throw new Error(`the queue answered ${res.status}`);
+  return res.text();
+}
+
+async function send(method: "POST" | "PATCH" | "DELETE", url: string, body: object): Promise<Queue> {
+  const res = await fetch(url, { method, headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new WriteRefused((await res.text()) || `the service answered ${res.status}`, res.status);
+  return ((await res.json()) as { queue: Queue }).queue;
+}
+
+// Each write names the revision of the queue that was on screen when its
+// click happened (`base`), never the one a later refetch brought: a hand
+// edit landing between the click and the write is refused, not overwritten.
+
+/** Adds each model once: one more on its unprinted row, else a new row. */
+export const addToQueue = (base: string, models: string[]) => send("POST", "/api/queue", { revision: base, models });
+export const changeRow = (base: string, index: number, change: { qty?: number; state?: State }) =>
+  send("PATCH", `/api/queue/${index}`, { revision: base, ...change });
+export const removeRow = (base: string, index: number) => send("DELETE", `/api/queue/${index}`, { revision: base });
+export const clearPrinted = (base: string) => send("POST", "/api/queue/clear-printed", { revision: base });
+
+/** The state a click moves a row to: queued, printing, printed, queued. */
+export function nextState(state: string): State {
+  const i = (STATES as readonly string[]).indexOf(state);
+  return STATES[(i + 1) % STATES.length];
+}
+
+export function isPrintable(m: Model): boolean {
+  return m.formats.some((f) => PRINTABLE.includes(f.ext));
+}
+
+const open = (r: Row) => r.state !== "printed";
+
+/** How many prints are left: the quantities of every row not printed. */
+export function leftToPrint(rows: readonly Row[]): number {
+  return rows.filter(open).reduce((n, r) => n + r.qty, 0);
+}
+
+/** A model's row that is not printed yet, if any: what its button counts. */
+export function rowFor(rows: readonly Row[], model: string): Row | undefined {
+  return rows.find((r) => r.model === model && open(r));
+}
+
+/** How many of `models` are left to print. */
+export function queuedAmong(rows: readonly Row[], models: readonly Model[]): number {
+  const paths = new Set(models.map((m) => m.path));
+  return leftToPrint(rows.filter((r) => paths.has(r.model)));
+}
+
+/** What "Queue all" at `node` adds: the printable models below it that are
+ * not queued, skipping anything inside a superseded iteration and anything
+ * archived or inside something archived (#932), even while the Archived
+ * chip shows them. */
+export function queueAll(tree: Tree, node: Node, rows: readonly Row[]): Model[] {
+  return modelsBelow(node).filter((m) => {
+    const at = (m.group && tree.byId.get(m.group)) || tree.root;
+    return isPrintable(m) && !rowFor(rows, m.path) && !m.archived && !at.gone && !superseded(at);
+  });
+}
+
+/** One row as the panel draws it, with where its model sits. */
+export interface PanelRow {
+  index: number;
+  row: Row;
+  /** `null` for a row whose file is gone. */
+  model: Model | null;
+  name: string;
+  /** The groups below the top-level one, down to the model's own. */
+  rest: string[];
+}
+
+export interface PanelSub {
+  /** The model's top-level group; `null` is the project's top level. */
+  group: Node | null;
+  rows: PanelRow[];
+}
+
+export interface PanelGroup {
+  /** A project id, or a loose folder's path. */
+  key: string;
+  title: string;
+  project: Project | null;
+  subs: PanelSub[];
+}
+
+/** Printing first, then queued, printed last; otherwise the file's order. */
+const RANK: Record<string, number> = { printing: 0, queued: 1, printed: 2 };
+const rank = (r: PanelRow) => RANK[r.row.state] ?? 1;
+
+/**
+ * The panel's rows, grouped by project (in the order each first appears in
+ * the queue) and sub-headed by the model's top-level group. A row goes
+ * to the project whose scan lists its model (or, its file gone, whose
+ * `library.yaml` lists it, in the group the entry names), else to the
+ * project its path names, at that project's top level; one in no project
+ * goes under its folder.
+ */
+export function panelGroups(library: Library, trees: (p: Project) => Tree, rows: readonly Row[]): PanelGroup[] {
+  const groups = new Map<string, PanelGroup>();
+  rows.forEach((row, index) => {
+    const name = row.model.slice(row.model.lastIndexOf("/") + 1);
+    // The project whose scan lists the model owns the row (a model can be
+    // placed in a project other than the one its folder names); only a row
+    // no project lists falls back to the project its path names.
+    let project: Project | null = null;
+    let model: Model | null = null;
+    for (const p of library.projects) {
+      model = p.models.find((m) => m.path === row.model) ?? null;
+      if (model) {
+        project = p;
+        break;
+      }
+    }
+    if (!project) project = library.projects.find((p) => p.tree.missing.some((m) => m.path === row.model)) ?? null;
+    if (!project) project = library.projects.find((p) => row.model.startsWith(`${p.path}/`)) ?? null;
+    if (!project && !row.missing) model = library.loose.flatMap((f) => f.models).find((m) => m.path === row.model) ?? null;
+    const folder = row.model.includes("/") ? row.model.slice(0, row.model.lastIndexOf("/")) : "";
+    const key = project ? project.id : folder;
+    let g = groups.get(key);
+    if (!g) {
+      g = { key, title: project ? project.title : folder || "the folder's top level", project, subs: [] };
+      groups.set(key, g);
+    }
+    // A missing row takes the group its library.yaml entry names, if any.
+    const placed = model ? model.group : (project?.tree.missing.find((m) => m.path === row.model)?.group ?? null);
+    const node = project && placed ? trees(project).byId.get(placed) : undefined;
+    const path = node ? pathTo(node).slice(1) : [];
+    const top = path[0] ?? null;
+    let sub = g.subs.find((s) => (s.group?.id ?? null) === (top?.id ?? null));
+    if (!sub) {
+      sub = { group: top, rows: [] };
+      g.subs.push(sub);
+    }
+    sub.rows.push({ index, row, model, name: model?.name ?? name, rest: path.slice(1).map((n) => n.name) });
+  });
+  for (const g of groups.values()) for (const s of g.subs) s.rows.sort((a, b) => rank(a) - rank(b));
+  return [...groups.values()];
+}
+
+/** What the page's parts read of the queue. Absent, no queue is drawn. */
+export interface QueueApi {
+  rows: readonly Row[];
+  /** The revision of the queue drawn now: a click passes it to `add`. */
+  revision: string;
+  /** Adds models against `base`; resolves when saved. */
+  add: (models: string[], base: string) => Promise<void>;
+}
+
+export const QueueContext = createContext<QueueApi | null>(null);

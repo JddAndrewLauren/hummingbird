@@ -5,8 +5,9 @@
 //! checkouts into the synced model folder; serve ([`server`]) answers the
 //! page on loopback with the scan ([`scan`]) of every project, writes
 //! each project's `library.yaml` through [`groups`] (#929) and [`moves`]
-//! (#930, which can write two at once, both or neither), and tells open
-//! pages when the notebook changes ([`watch`], #935). [`fixture`]
+//! (#930, which can write two at once, both or neither), the print queue
+//! through [`queue`] (#933), and tells open pages when the notebook
+//! changes ([`watch`], #935). [`fixture`]
 //! builds the invented library the tests and the demo rig run on. Nothing
 //! here ever calls hummingbird's authority.
 
@@ -16,6 +17,7 @@ pub mod gather;
 pub mod groups;
 pub mod models;
 pub mod moves;
+pub mod queue;
 pub mod scan;
 pub mod server;
 pub mod watch;

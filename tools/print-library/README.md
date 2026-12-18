@@ -55,6 +55,11 @@ glossary and is not this tool's.
   **superseded**) or a plain **group**.
 - **Wanted model**: a model with a name and an optional source link but no
   file yet.
+- **Printable**: a model with a mesh or a sliced print among its files
+  (STL, 3MF, OBJ, PLY, AMF, G-code); a CAD file alone is not.
+- **Print queue**: the models waiting to be printed, each a **row** with a
+  quantity and a state (queued, printing, printed), in the notebook's
+  `queue.yaml`. The library's own; never a hummingbird item.
 - **Note**: a markdown file in the notebook's knowledge base (`kb/`) or its
   resources (`resources/`); its title is its first `# ` heading.
 - **Document**: a write-up or a note, as the reader opens it.
@@ -218,6 +223,22 @@ placed in a project) is shown and counted there. If that project's file
 later stops parsing, it lists nothing, and the model shows again where its
 folder puts it.
 
+Since #933 the **print queue** docks on the right. Rows are grouped by
+project (each group folds, and stays folded while the queue is written),
+sub-headed by the model's top-level group, each showing the rest of its
+path, a quantity stepper, its state (a click cycles queued, printing,
+printed) and remove; printing sorts first and printed last, struck
+through, and "Clear printed" removes the printed rows. A printable model's
+card and its viewer carry "Add to queue" (once queued it says so, and adds
+one more); a group's page, and a project's top level, carry "Queue all N"
+for the printable models below it that are not queued, superseded
+iterations and anything archived skipped. A row belongs to the project
+whose scan lists its model, else the one its path names. Project and group cards say how many of theirs are in
+the queue. The header's printer button opens and closes the panel (kept in
+the browser); closed, it shows how many prints are left. An outside edit
+of `queue.yaml` redraws the panel like any other (#935); each write names
+the queue as it was drawn when clicked, so an edit in between is refused.
+
 Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen
 (`page/src/preview.ts`).
@@ -225,8 +246,9 @@ every thumbnail, one at a time and only as its card nears the screen
 **Loopback only.** The service binds `127.0.0.1`, refuses a request whose
 `Host` is not a loopback name with its own port, and refuses a write whose
 `Origin` is not its own page (`service/src/server.rs`). It reads the
-notebook and writes one kind of file there, each project's `library.yaml`
-(below); model files are never written, moved or deleted.
+notebook and writes two kinds of file there, each project's `library.yaml`
+and the notebook's `queue.yaml` (both below); model files are never
+written, moved or deleted.
 
 The routes:
 
@@ -268,6 +290,38 @@ The routes:
   written, scanned afresh. Refused: a group into itself or below it,
   anything into where it already is (422), a stale revision on either side
   (409).
+- `GET /api/queue` and its writes (#933): `POST /api/queue` `{revision,
+  models}` adds, `PATCH /api/queue/<index>` `{revision, qty?, state?}`,
+  `DELETE /api/queue/<index>` `{revision}` and `POST
+  /api/queue/clear-printed` `{revision}`. Each write answers the queue read
+  afresh; the statuses are the group writes'.
+
+## queue.yaml
+
+The print queue lives in `queue.yaml` at the root of the main clone
+(`service/src/queue.rs` is the reader and writer). With no file the queue
+is empty; the first add writes it. Version 1:
+
+```yaml
+version: 1                # required; another version is not read
+rows:                     # in the order they were added; never ordered by hand
+  - model: projects/example/models/box-85mm   # repo-relative stem, as in library.yaml
+    qty: 1                # 1 to 999
+    state: queued         # queued | printing | printed
+```
+
+- **Adding** takes printable models only. A model with a row not yet
+  printed gets one more on that row; otherwise a new queued row of one is
+  appended. One add may name several models (Queue all); one that cannot
+  be added refuses them all.
+- **Kept, not dropped.** A row whose model file is gone stays, is written
+  back untouched and shows as missing. Keys this version does not know are
+  kept.
+- **Never overwritten blind**, by `library.yaml`'s rules: a write naming a
+  revision the file no longer has is refused and writes nothing; a file
+  that does not parse or names another version refuses every write until
+  fixed by hand; a write is a temporary file renamed over the old one.
+  Comments in a hand-edited file do not survive a write from the page.
 
 - `GET /api/events`: the change stream (#935), server-sent events. The
   service watches the main clone and the synced model folder and sends one
@@ -359,7 +413,8 @@ one model with no STL), its `library.yaml` nesting them with an empty part,
 a wanted model and an entry whose file is gone; a few flat ones; one
 write-up with no front matter, one whose front matter is never closed; two
 loose model folders; and a few notes under `kb/` and `resources/` (one with
-an image), linked to and from the herb planter's write-up.
+an image), linked to and from the herb planter's write-up; and a `queue.yaml` with rows
+from two projects (one printing, one printed, one whose file is gone).
 
 Two rigs in `docs/agents/rigs.yaml` run the page: `print-library-demo`
 (the fixture, fresh on every start) and `print-library-live` (the
