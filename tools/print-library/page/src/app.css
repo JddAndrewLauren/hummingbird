@@ -393,3 +393,17 @@ button.q-thumb:focus-visible { outline: none; box-shadow: var(--ring-focus); }
   .screen.with-queue { grid-template-columns: 1fr; }
   .queue { position: static; height: auto; border-left: 0; border-top: 1px solid var(--border-subtle); }
 }
+
+/* --- the commit card (#934): New's card shape, hung under the header's
+   commit button. Paths are data the system computed, so they are mono. --- */
+.commit-card section { display: grid; gap: var(--space-3); }
+.commit-section { font: var(--type-h3); color: var(--text-primary); }
+.commit-files { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.commit-file { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2) var(--space-4); min-height: 32px; cursor: pointer; }
+.commit-file input { flex: none; accent-color: var(--accent); }
+.commit-path { font: var(--type-body-sm); font-family: var(--font-mono); color: var(--text-primary); overflow-wrap: anywhere; min-width: 0; }
+.commit-file .hb-meta { flex-basis: 100%; padding-left: 22px; }
+textarea.ed-field.commit-message { margin: 0; min-height: 4.5em; box-shadow: none; }
+textarea.ed-field.commit-message:focus { box-shadow: var(--ring-focus); }
+.commit-card .notice { display: flex; align-items: center; gap: var(--space-3); margin: 0; }
+.commit-id { font: var(--weight-bold) 12px/1 var(--font-mono); color: var(--text-brand); }

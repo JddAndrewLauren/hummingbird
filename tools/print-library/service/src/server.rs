@@ -1,6 +1,6 @@
 //! The loopback server: the scan route, the file route, the doc route, the
-//! change stream and the built page (#926, #927, #928, #935), and the group
-//! writes (#929) and the write-up writes (#931).
+//! change stream and the built page (#926, #927, #928, #935), the group
+//! writes (#929), the write-up writes (#931) and the commit (#934).
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -81,6 +81,18 @@
 //!   nothing is written; the answer is `{"error", "text", "revision"}`, the
 //!   file as it is now, so the page can show it. 413 for a body over
 //!   [`MAX_BODY`].
+//! - The commit (#934, `crate::commit`): every write above that changes a
+//!   file is recorded in the site's ledger ([`Site::ledger`]), outside the
+//!   notebook. `GET /api/commit` answers `crate::commit::Status`: the
+//!   branch, why a commit would be refused, the files the page changed
+//!   since the last commit (each `mine` or shared) and a message to start
+//!   from. `POST /api/commit` `{message, files: [{path, revision}]}`
+//!   commits exactly those files, each at the revision the page drew, and
+//!   answers `{"commit", "branch", "status"}`. A refusal answers
+//!   `{"error", "status"}`, the status as it is now: 409 while a merge or
+//!   rebase is in progress, `HEAD` is detached, or a named file changed
+//!   since; 422 for a wrong request; 500 when git refuses. It never
+//!   pushes, stashes or changes branch.
 //! - anything else under `/api/`: 404.
 //! - every other `GET`: a file from the built page (`page/dist`), `/` being
 //!   `index.html`. 503 when the page has not been built.
@@ -127,6 +139,9 @@ pub struct Site {
     /// The notebook's project template, repo-relative (#931); `None` and
     /// New refuses.
     pub template: Option<String>,
+    /// The ledger of files the page wrote since the last commit (#934): a
+    /// file outside the notebook (`crate::commit`).
+    pub ledger: PathBuf,
 }
 
 /// The default page folder: `page/dist` beside the service crate, which is
@@ -187,6 +202,107 @@ pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>
     if !reads && body.len() > MAX_BODY {
         return Reply::text(413, "the request body is too large");
     }
+    if path == "/api/commit" {
+        return commit_route(site, method, body);
+    }
+    if reads {
+        return route(site, method, path, body);
+    }
+    // A write: note what the file held before, and record a change (#934).
+    let touched = touched(method, path);
+    let before = touched.as_ref().map(|(rel, _)| fs::read(site.main_clone.join(rel)).ok());
+    let reply = route(site, method, path, body);
+    if !(200..300).contains(&reply.status) {
+        return reply;
+    }
+    let (rel, what, before) = match (touched, before) {
+        (Some((rel, what)), Some(before)) => (rel, what, before),
+        _ => {
+            // New names its folder only in its answer.
+            let made = serde_json::from_slice::<serde_json::Value>(&reply.body).ok();
+            let Some(dir) = made.as_ref().and_then(|v| v["path"].as_str()).filter(|_| method == "POST" && path == "/api/projects") else {
+                return reply;
+            };
+            let id = dir.rsplit('/').next().unwrap_or(dir);
+            (format!("{dir}/README.md"), format!("Started the project {id}"), None)
+        }
+    };
+    if let Ok(after) = fs::read(site.main_clone.join(&rel)) {
+        if before.as_deref() != Some(after.as_slice()) {
+            if let Err(e) = crate::commit::record(&site.ledger, &site.main_clone, &rel, before.as_deref(), &after, &what) {
+                eprintln!("print-library: recording {rel} in the commit ledger: {e}");
+            }
+        }
+    }
+    reply
+}
+
+/// The file a write route changes, repo-relative, and a few words on what
+/// the page did, for the commit's ledger (#934). New's file is known only
+/// from its answer.
+fn touched(method: &str, path: &str) -> Option<(String, String)> {
+    if let Some(rel) = path.strip_prefix("/api/source/") {
+        let rel = percent_decode(rel)?;
+        return (method == "PUT").then(|| (rel.clone(), format!("Edited {rel}")));
+    }
+    if let Some(id) = path.strip_prefix("/api/writeup/") {
+        let id = percent_decode(id).filter(|id| scan::is_project_id(id))?;
+        return Some((format!("{}/{id}/README.md", scan::PROJECTS_DIR), format!("Edited the write-up of {id}")));
+    }
+    if path == "/api/queue" || path.starts_with("/api/queue/") {
+        return Some((queue::FILE.to_string(), "Changed the print queue".to_string()));
+    }
+    let rest = path.strip_prefix("/api/projects/")?;
+    let mut parts = rest.split('/');
+    let id = percent_decode(parts.next()?).filter(|id| scan::is_project_id(id))?;
+    let what = match parts.next()? {
+        "groups" | "wanted" => format!("Arranged the groups of {id}"),
+        "flags" => format!("Starred or archived in {id}"),
+        _ => return None,
+    };
+    Some((format!("{}/{id}/{}", scan::PROJECTS_DIR, groups::FILE), what))
+}
+
+/// `GET` and `POST /api/commit` (#934).
+fn commit_route(site: &Site, method: &str, body: &[u8]) -> Reply {
+    use crate::commit::{self, CommitError, Pick};
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Commit {
+        message: String,
+        files: Vec<Pick>,
+    }
+    let status = || commit::status(&site.ledger, &site.main_clone);
+    match method {
+        "GET" | "HEAD" => match status() {
+            Ok(s) => Reply::json(200, json!(s)),
+            Err(e) => Reply::text(500, &format!("reading the notebook's git state: {e}")),
+        },
+        "POST" => {
+            let c: Commit = match body_of(body) {
+                Ok(c) => c,
+                Err(reply) => return reply,
+            };
+            let done = commit::commit(&site.ledger, &site.main_clone, &c.message, &c.files);
+            let now = status().ok();
+            match done {
+                Ok(made) => Reply::json(200, json!({ "commit": made.commit, "branch": made.branch, "status": now })),
+                Err(e) => {
+                    let code = match e {
+                        CommitError::Blocked(_) | CommitError::Stale(_) => 409,
+                        CommitError::Invalid(_) => 422,
+                        CommitError::Git(_) => 500,
+                    };
+                    Reply::json(code, json!({ "error": e.to_string(), "status": now }))
+                }
+            }
+        }
+        _ => Reply::text(405, "method not allowed"),
+    }
+}
+
+/// Every route but the commit's, after the loopback checks.
+fn route(site: &Site, method: &str, path: &str, body: &[u8]) -> Reply {
     if path == "/api/projects" && method == "POST" {
         return new_project(site, body);
     }

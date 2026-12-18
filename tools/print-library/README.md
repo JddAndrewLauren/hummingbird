@@ -82,6 +82,10 @@ Each path must be a readable folder; a missing or unreadable one stops the
 run with an error naming the key and the path. The synced model folder may
 not sit inside the main clone or the checkouts folder, nor hold either.
 
+The page's commit (#934) keeps its ledger, the list of files the page
+wrote since the last commit, in `written.json` beside this config file:
+outside the notebook, never committed.
+
 `project_template` names the notebook's own project template, the file New
 copies (see "Editing and New" below). It is read from the notebook each
 time, never copied into this repo; without it New says so and makes nothing.
@@ -226,6 +230,23 @@ the browser); closed, it shows how many prints are left. An outside edit
 of `queue.yaml` redraws the panel like any other (#935); each write names
 the queue as it was drawn when clicked, so an edit in between is refused.
 
+Since #934 the header has a **commit** button counting the files the page
+has changed since the last commit (a write-up field, a whole document, a
+new project, a `library.yaml`, the queue). It opens a card hung under it:
+the branch the main clone has checked out, the page's own files (ticked),
+then the files changed both by the page and by something else (an editor,
+an agent), unticked, since they hold edits the page did not make; a
+message field pre-filled with what the page did; and Commit. Commit
+commits exactly the ticked files to that branch (`git commit --only`, so
+anything staged by hand stays staged and out of it), as the clone's
+configured author, with no attribution added, and shows the new commit's
+short id; the count goes back to zero. A file changed only outside the page
+is never listed. The card is off, and says why, while a merge, rebase,
+cherry-pick or revert is in progress or no branch is checked out. Each file
+is sent with the revision drawn when the card opened, so one that changed
+while it was open is refused and the card redraws. The page **never
+pushes, pulls, stashes or changes branch** (`service/src/commit.rs`).
+
 Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen
 (`page/src/preview.ts`).
@@ -290,8 +311,8 @@ model file, and never deletes or renames anything.
 
 **Loopback only.** The service binds `127.0.0.1`, refuses a request whose
 `Host` is not a loopback name with its own port, and refuses a write whose
-`Origin` is not its own page (`service/src/server.rs`). It writes three
-kinds of file in the notebook: each project's `library.yaml` and the
+`Origin` is not its own page (`service/src/server.rs`). Besides commits
+(#934), it writes three kinds of file in the notebook: each project's `library.yaml` and the
 notebook's `queue.yaml` (both below), and markdown (write-ups and notes,
 as above); model files are never written, moved or deleted.
 
@@ -327,6 +348,11 @@ The routes:
   saying whether `PUT` takes it; `PUT` writes its whole text (#931).
 - `PATCH /api/writeup/<id>`: one field of a project's write-up (#931).
 - `POST /api/projects`: a new project from the template (#931).
+- `GET /api/commit` and `POST /api/commit` `{message, files: [{path,
+  revision}]}` (#934): what the page changed since the last commit, and
+  the commit of the files named; 409 while a merge or rebase is in
+  progress, on a detached `HEAD` or when a file changed since it was
+  drawn, staging nothing.
 - `GET /api/queue` and its writes (#933): `POST /api/queue` `{revision,
   models}` adds, `PATCH /api/queue/<index>` `{revision, qty?, state?}`,
   `DELETE /api/queue/<index>` `{revision}` and `POST
@@ -458,8 +484,9 @@ loose model folders; a few notes under `kb/` and `resources/` (one with
 an image), linked to and from the herb planter's write-up; a `queue.yaml`
 with rows from two projects (one printing, one printed, one whose file is
 gone); and an invented project template (`templates/project.md`) that the
-demo's config names, so New works. Everything the page writes goes into
-the temp copy.
+demo's config names, so New works. The copy's git config names an invented
+author, so Commit works. Everything the page writes, and every commit,
+goes into the temp copy.
 
 Two rigs in `docs/agents/rigs.yaml` run the page: `print-library-demo`
 (the fixture, fresh on every start) and `print-library-live` (the

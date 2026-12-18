@@ -37,6 +37,7 @@
 // too, and each queue write names the revision drawn when it was clicked.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Acts } from "./Acts";
+import { CommitControl } from "./CommitControl";
 import { createGroup, createWanted, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Written } from "./api";
 import { starredThings, type StarredThing } from "./flags";
 import { count } from "./format";
@@ -376,6 +377,7 @@ export function App() {
         onSearch={() => setSearching(true)}
         onNew={project ? () => setAdding(true) : library ? () => setCreating(true) : undefined}
         queue={queue ? { open: queueOpen, left: leftToPrint(queue.rows), onToggle: toggleQueue } : undefined}
+        commit={<CommitControl changes={changes} />}
       />
       <main className="main">
         {error ? (
