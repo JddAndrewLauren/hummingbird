@@ -1,0 +1,522 @@
+// The print library's one screen (#926): the header over the project grid,
+// or (#927) over one project's models, with the viewer sheet over either.
+// Where the page is lives in the URL (`route.ts`): opening a project or a
+// model pushes a history entry, so the browser's back button, the wordmark
+// and the breadcrumb all return; the order is kept there too (`?order=`).
+// Closing the viewer goes back to the entry beneath it, so the page under
+// the sheet is exactly where it was. The reader (#928) is the same: a
+// document opens over the page (`&doc=`), and closing it goes back.
+// Search (#928) opens from the header's button or the `/` key, and what it
+// picks is opened the same ways the page's own links open things.
+// Since #929 a group inside the project is in the URL too (`&group=`), and
+// the page writes: New (the header's button, or `c`) and the group's
+// in-place edits go through `api.ts`, and each answers the project afresh,
+// which replaces the old one here, so the outline, breadcrumbs and cards
+// redraw without a reload. A write refused because the file changed on
+// disk reloads the library and says so. Since #932 the project, a group
+// and a model are starred and archived through the same writes (`onFlag`),
+// from cards, headers and the viewer; archiving the page being looked at
+// steps out to its parent, unless archived things are being shown. Whether
+// they are is one switch for the page, the Archived chip's. Since #930 a
+// group, a model or a wanted model is moved through the Move picker (in
+// search's slot) or by dragging, and a move answers each project it wrote;
+// moving the page that is open (a group, or a model in the viewer) to
+// another project takes the page with it. A loose model moves into a
+// project from its viewer.
+//
+// Since #931 the write-up writes too: a project's write-up fields are edited
+// on its page, the reader's Edit writes a document's markdown, and New on
+// the front page starts a project. After each of those the library is read
+// again; a refused one reads it again too and says so above the page.
+//
+// The print queue (#933) docks on the right, beside the column holding the
+// header and the page; the header's button opens and closes it, kept in the
+// browser. The queue is read from its own route and handed to the cards and
+// the viewer through `QueueContext`; its writes answer the queue afresh, and
+// one refused because `queue.yaml` changed on disk reloads it and says so.
+//
+// Outside edits redraw the page in place (#935, `live.ts`): each change
+// notice refetches the scan and replaces `library` and nothing else, so the
+// route, scroll, open sheets, the Archived switch and anything being typed
+// stay where they are, stars and archive flags changed on disk are drawn
+// afresh, and an open reader reads its document again. The queue is
+// refetched on the same notice, so a hand edit of `queue.yaml` shows up
+// too, and each queue write names the revision drawn when it was clicked.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Acts, MoveActs } from "./Acts";
+import { CommitControl } from "./CommitControl";
+import { createGroup, createWanted, moveThing, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type Written } from "./api";
+import { starredThings, type StarredThing } from "./flags";
+import { count } from "./format";
+import { Header } from "./Header";
+import { NewCard, type NewRequest } from "./NewCard";
+import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
+import { looseThing, modelThing, type Thing } from "./move";
+import { MoveCard } from "./MoveCard";
+import { createRefresher, fetchScanText, watchChanges } from "./live";
+import { Reader } from "./Reader";
+import { SearchCard } from "./SearchCard";
+import { isEditable, isSearchHotkey, type Hit } from "./search";
+import { isOrder, type Order } from "./order";
+import { ProjectPage } from "./ProjectPage";
+import { QueuePanel } from "./QueuePanel";
+import { addToQueue, changeRow, clearPrinted, fetchQueue, fetchQueueText, leftToPrint, QueueContext, removeRow, type Queue, type QueueApi } from "./queue";
+import { parseRoute, routeHref, type Route } from "./route";
+import { Shelf } from "./Shelf";
+import { applyTheme, initialTheme, type Theme } from "./theme";
+import { buildTree, nodeFor, pathTo, type Tree } from "./tree";
+import { Viewer } from "./Viewer";
+import { NewProjectCard } from "./NewProjectCard";
+import { createProject, editField, WriteRefused as MarkdownRefused, type WriteupEdit } from "./writes";
+
+function orderFromUrl(): Order {
+  const v = new URLSearchParams(location.search).get("order");
+  return isOrder(v) ? v : "nearest";
+}
+
+/** Set on history entries this page pushed, so closing can go back. */
+const PUSHED = "print-library";
+/** A reader entry's state: how many documents deep the reader is, so
+ * closing it goes back past all of them at once. */
+const DOC_ENTRY = /^print-library:doc:(\d+)$/;
+const docEntry = (depth: number) => `print-library:doc:${depth}`;
+
+/** Whether the queue's panel is open, kept in this browser. */
+const QUEUE_OPEN = "print-library:queue-open";
+function initialQueueOpen(): boolean {
+  try {
+    return localStorage.getItem(QUEUE_OPEN) !== "false";
+  } catch {
+    return true;
+  }
+}
+function docDepth(): number {
+  const m = typeof history.state === "string" ? DOC_ENTRY.exec(history.state) : null;
+  return m ? Number(m[1]) : 0;
+}
+
+export function App() {
+  const [library, setLibrary] = useState<Library | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [order, setOrder] = useState<Order>(orderFromUrl);
+  const [theme, setTheme] = useState<Theme>(initialTheme);
+  const [route, setRoute] = useState<Route>(() => parseRoute(location.search));
+  const [searching, setSearching] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [creating, setCreating] = useState(false);
+  /** What the last write came to, when it is worth saying (#931). */
+  const [notice, setNotice] = useState<string | null>(null);
+  const [changes, setChanges] = useState(0);
+  const [showArchived, setShowArchived] = useState(false);
+  const [moving, setMoving] = useState<Thing | null>(null);
+  const [queue, setQueue] = useState<Queue | null>(null);
+  const [queueOpen, setQueueOpen] = useState(initialQueueOpen);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
+
+  // One refresher for the change notices (#935) and the page's own writes
+  // (#931): it reads the scan, and redraws only when it changed.
+  const refresh = useMemo(
+    () =>
+      createRefresher(
+        fetchScanText,
+        (text) => {
+          setLibrary(JSON.parse(text) as Library);
+          setError(null);
+        },
+        (e) => setError(e.message),
+      ),
+    [],
+  );
+  const reload = refresh;
+  useEffect(() => {
+    const refreshQueue = createRefresher(
+      fetchQueueText,
+      (text) => setQueue(JSON.parse(text) as Queue),
+      (e) => setQueueNotice(`Could not read the queue — ${e.message}.`),
+    );
+    void refresh();
+    void refreshQueue();
+    return watchChanges(() => {
+      setChanges((n) => n + 1);
+      void refresh();
+      void refreshQueue();
+    });
+  }, [refresh]);
+  useEffect(() => applyTheme(theme, false), [theme]);
+  useEffect(() => {
+    const pop = () => setRoute(parseRoute(location.search));
+    addEventListener("popstate", pop);
+    return () => removeEventListener("popstate", pop);
+  }, []);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const hotkey = isSearchHotkey({
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        targetIsEditable: isEditable(e.target),
+        isComposing: e.isComposing,
+      });
+      if (!hotkey) return;
+      e.preventDefault();
+      setSearching(true);
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, []);
+
+  const href = useCallback((to: Route) => routeHref(location.href, to), []);
+  const go = useCallback(
+    (to: Route, state: string = PUSHED) => {
+      history.pushState(state, "", href(to));
+      setRoute(to);
+      if (!to.model && !to.doc) scrollTo(0, 0);
+    },
+    [href],
+  );
+  const home = useCallback(() => go({ project: null, model: null }), [go]);
+  const openGroup = useCallback((group: string | null) => go({ project: route.project, group, model: null }), [go, route.project]);
+  useEffect(() => setNotice(null), [route.project, route.group]);
+  const closeModel = useCallback(() => {
+    if (history.state === PUSHED) history.back();
+    else {
+      const to = { ...route, model: null };
+      history.replaceState(null, "", href(to));
+      setRoute(to);
+    }
+  }, [route, href]);
+  // Closing the reader closes every document opened in it: back past each
+  // entry this page pushed for one, or, with none, drop `doc` in place.
+  const closeDoc = useCallback(() => {
+    const depth = docDepth();
+    if (depth > 0) history.go(-depth);
+    else {
+      const to = { ...route, doc: null };
+      history.replaceState(null, "", href(to));
+      setRoute(to);
+    }
+  }, [route, href]);
+  const docHref = useCallback((path: string) => href({ project: route.project, group: route.group, model: null, doc: path }), [route.project, route.group, href]);
+  const openDoc = useCallback(
+    (path: string) => go({ project: route.project, group: route.group, model: null, doc: path }, docEntry(route.doc ? docDepth() + 1 : 1)),
+    [route.project, route.group, route.doc, go],
+  );
+
+  const editWriteup = (p: Project) => (edit: WriteupEdit, revision: string) =>
+    editField(p, revision, edit).then(
+      (written) => {
+        setNotice(null);
+        void reload();
+        return written.revision;
+      },
+      (e: Error) => {
+        if (e instanceof MarkdownRefused && e.stale) {
+          setNotice("Not saved — the write-up changed on disk since it was read, so nothing was written. The page now shows it as it is on disk.");
+          reload();
+        } else setNotice(`Not saved — ${e.message}`);
+        throw e;
+      },
+    );
+  const create = (title: string) =>
+    createProject(title).then(async ({ id }) => {
+      await reload();
+      setCreating(false);
+      setNotice(null);
+      go({ project: id, model: null });
+    });
+
+  const pick = (hit: Hit) => {
+    setSearching(false);
+    if (hit.kind === "project") go({ project: hit.target, model: null });
+    else if (hit.kind === "group") go({ project: hit.project, group: hit.target, model: null });
+    else if (hit.kind === "model") {
+      // The model's project goes beneath its viewer, so closing it lands there.
+      if (hit.project !== route.project) go({ project: hit.project, model: null });
+      go({ project: hit.project, model: hit.target });
+    }
+    else openDoc(hit.target);
+  };
+
+  const chooseOrder = (o: Order) => {
+    setOrder(o);
+    const url = new URL(location.href);
+    url.searchParams.set("order", o);
+    history.replaceState(history.state, "", url);
+  };
+  const toggleTheme = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    applyTheme(next, true);
+    setTheme(next);
+  };
+
+  const project: Project | null = (library && route.project && library.projects.find((p) => p.id === route.project)) || null;
+
+  /** Runs a write; swaps the answer in, or reloads after a refusal. */
+  const write = async <T extends Written | Moved>(run: () => Promise<T>): Promise<T> => {
+    try {
+      const done = await run();
+      const fresh = "projects" in done ? done.projects : [done.project];
+      setLibrary((lib) => lib && { ...lib, projects: lib.projects.map((p) => fresh.find((f) => f.id === p.id) ?? p) });
+      setNotice(null);
+      return done;
+    } catch (e) {
+      const stale = e instanceof WriteRefused && e.stale;
+      setNotice(stale ? `Not saved — ${(e as Error).message}. Reloaded what is on disk.` : `Not saved — ${(e as Error).message}.`);
+      if (stale) fetchLibrary().then(setLibrary, () => {});
+      throw e;
+    }
+  };
+  const editGroup = async (id: string, patch: GroupPatch, revision?: string) => {
+    if (project) await write(() => updateGroup(project, id, patch, revision));
+  };
+  const add = async (r: NewRequest) => {
+    if (!project) return;
+    await write(() => (r.what === "group" ? createGroup(project, { name: r.name, kind: r.kind, parent: r.parent }) : createWanted(project, { name: r.name, source: r.source, group: r.group })));
+    setAdding(false);
+    const dest = r.what === "group" ? r.parent : r.group;
+    if (dest !== (route.group ?? null)) openGroup(dest);
+  };
+  const tree = useMemo(() => (project ? buildTree(project, showArchived) : null), [project, showArchived]);
+
+  /** Stars or archives (#932); archiving what is being looked at steps out of it. */
+  const flag = async (p: Project, target: FlagTarget, flags: { starred?: boolean; archived?: boolean }) => {
+    try {
+      await write(() => setFlags(p, target, flags));
+    } catch {
+      return;
+    }
+    if (!flags.archived || showArchived) return;
+    if ("model" in target) {
+      if (route.model === target.model) closeModel();
+    } else if ("group" in target) {
+      const at = route.project === p.id ? buildTree(p, true).byId.get(route.group ?? "") : undefined;
+      const above = at ? pathTo(at) : [];
+      const i = above.findIndex((n) => n.id === target.group);
+      if (i > 0) openGroup(above[i - 1].id);
+    } else if (route.project === p.id) home();
+  };
+  const actsFor = (p: Project) => (
+    <Acts what="project" starred={!!p.tree.starred} archived={!!p.tree.archived} onStar={(starred) => flag(p, {}, { starred })} onArchive={(archived) => flag(p, {}, { archived })} />
+  );
+  const starredHref = (s: StarredThing) => href({ project: s.project.id, group: s.group, model: s.kind === "model" ? s.target : null });
+  const openStarred = (s: StarredThing) => {
+    go({ project: s.project.id, group: s.group, model: null });
+    if (s.kind === "model") go({ project: s.project.id, group: s.group, model: s.target });
+  };
+  /** Moves `thing` to `group` (`null`: the top level) in project `toId`. */
+  const move = async (thing: Thing, toId: string, group: string | null) => {
+    setMoving(null);
+    const to = library?.projects.find((p) => p.id === toId);
+    if (!to) return;
+    let done: Moved;
+    try {
+      done = await write(() => moveThing(thing, to, group));
+    } catch {
+      return;
+    }
+    if (toId === thing.project) return;
+    // The page that is open went to another project: follow it there.
+    const follow = (r: Route, state: unknown) => {
+      history.replaceState(state, "", href(r));
+      setRoute(r);
+    };
+    if (thing.kind === "model" && route.model === thing.path) follow({ project: toId, group, model: thing.path }, null);
+    else if (thing.kind === "group" && route.project === thing.project && route.group && done.ids[route.group]) follow({ project: toId, group: done.ids[route.group], model: null }, history.state);
+  };
+
+  /** Runs a queue write; swaps the answer in, or reloads after a refusal. */
+  const queueWrite = async (run: () => Promise<Queue>): Promise<void> => {
+    try {
+      setQueue(await run());
+      setQueueNotice(null);
+    } catch (e) {
+      const stale = e instanceof WriteRefused && e.stale;
+      setQueueNotice(stale ? `Not saved — ${(e as Error).message}. Reloaded what is on disk.` : `Not saved — ${(e as Error).message}.`);
+      if (stale) fetchQueue().then(setQueue, () => {});
+      throw e;
+    }
+  };
+  const quiet = (p: Promise<void>): Promise<void> => p.catch(() => {});
+  const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, revision: queue.revision, add: (models, base) => queueWrite(() => addToQueue(base, models)) } : null;
+  const trees = useMemo(() => {
+    const cache = new WeakMap<Project, Tree>();
+    return (p: Project) => {
+      let t = cache.get(p);
+      if (!t) cache.set(p, (t = buildTree(p)));
+      return t;
+    };
+  }, []);
+  const toggleQueue = () => {
+    const next = !queueOpen;
+    setQueueOpen(next);
+    try {
+      localStorage.setItem(QUEUE_OPEN, String(next));
+    } catch {
+      /* kept for this visit only */
+    }
+  };
+  const fold = (key: string) =>
+    setFolded((was) => {
+      const next = new Set(was);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+
+  // `c` opens New (inside a project its groups', on the front page a new
+  // project's, #931), unless something is being typed.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "c" || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || !library || route.model || route.doc || searching) return;
+      if (isEditable(e.target) || (route.project && !project)) return;
+      e.preventDefault();
+      if (project) setAdding(true);
+      else setCreating(true);
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [library, project, route.project, route.model, route.doc, searching]);
+  const found = library && route.model ? findModel(library, route.model) : null;
+  const openModel = (m: Model) => go({ project: route.project, group: route.group, model: m.path });
+  const modelHref = (m: Model) => href({ project: route.project, group: route.group, model: m.path });
+  const homeHref = href({ project: null, model: null });
+  const docTitle = (path: string) =>
+    library?.notes.find((n) => n.path === path)?.title ?? library?.projects.find((p) => `${p.path}/README.md` === path)?.title ?? path;
+
+  // Counts are of live things (#932): archived projects and models are left out.
+  const liveProjects = library ? library.projects.filter((p) => !p.tree.archived) : [];
+  const totalModels = library ? liveProjects.reduce((n, p) => n + p.counts.models, 0) + library.loose.reduce((n, f) => n + f.models.length, 0) : 0;
+  const badge = !library
+    ? null
+    : project
+      ? count(project.counts.models, "model")
+      : `${count(liveProjects.length, "project")} · ${count(totalModels, "model")}`;
+
+  return (
+    <QueueContext.Provider value={queueApi}>
+    <div className={`screen${queueOpen ? " with-queue" : ""}`}>
+      <div className="col">
+      <Header
+        title={project ? project.title : "Projects"}
+        badge={badge}
+        homeHref={homeHref}
+        onHome={home}
+        theme={theme}
+        onTheme={toggleTheme}
+        onSearch={() => setSearching(true)}
+        onNew={project ? () => setAdding(true) : library ? () => setCreating(true) : undefined}
+        queue={queue ? { open: queueOpen, left: leftToPrint(queue.rows), onToggle: toggleQueue } : undefined}
+        commit={<CommitControl changes={changes} />}
+      />
+      <main className="main">
+        {error ? (
+          <p className="empty">Could not read the notebook — {error}.</p>
+        ) : library === null ? (
+          <p className="hb-meta">Reading the notebook</p>
+        ) : route.project && !project ? (
+          <p className="empty">
+            No project named “{route.project}” in the notebook.{" "}
+            <a
+              href={homeHref}
+              onClick={(e) => {
+                e.preventDefault();
+                home();
+              }}
+            >
+              All projects
+            </a>
+          </p>
+        ) : project ? (
+          <ProjectPage
+            project={project}
+            homeHref={homeHref}
+            onHome={home}
+            modelHref={modelHref}
+            onModel={openModel}
+            group={route.group}
+            groupHref={(group) => href({ project: project.id, group, model: null })}
+            onGroup={openGroup}
+            onEdit={project.tree.error ? undefined : editGroup}
+            notice={notice}
+            readHref={docHref(`${project.path}/README.md`)}
+            onRead={() => openDoc(`${project.path}/README.md`)}
+            onEditWriteup={editWriteup(project)}
+            onFlag={project.tree.error ? undefined : (target, flags) => void flag(project, target, flags)}
+            showArchived={showArchived}
+            onShowArchived={() => setShowArchived((v) => !v)}
+            onMove={(thing, dest) => void move(thing, project.id, dest)}
+            onPickMove={setMoving}
+          />
+        ) : (
+          <Shelf
+            projects={library.projects}
+            loose={library.loose}
+            order={order}
+            onOrder={chooseOrder}
+            now={Date.now()}
+            projectHref={(p) => href({ project: p.id, model: null })}
+            onProject={(p) => go({ project: p.id, model: null })}
+            modelHref={modelHref}
+            onModel={openModel}
+            starred={starredThings(library)}
+            starredHref={starredHref}
+            onStarred={openStarred}
+            showArchived={showArchived}
+            onShowArchived={() => setShowArchived((v) => !v)}
+            actsFor={(p) => (p.tree.error ? null : actsFor(p))}
+            looseActsFor={(m) => <MoveActs what="model" onMove={() => setMoving(looseThing(m))} />}
+          />
+        )}
+      </main>
+      </div>
+      {queueOpen && library && queue && (
+        <QueuePanel
+          library={library}
+          queue={queue}
+          trees={trees}
+          folded={folded}
+          onFold={fold}
+          onChange={queue.error ? undefined : (i, change, base) => quiet(queueWrite(() => changeRow(base, i, change)))}
+          onRemove={queue.error ? undefined : (i, base) => quiet(queueWrite(() => removeRow(base, i)))}
+          onClear={queue.error ? undefined : (base) => void quiet(queueWrite(() => clearPrinted(base)))}
+          projectHref={(p, group) => href({ project: p.id, group, model: null })}
+          onProject={(p, group) => go({ project: p.id, group, model: null })}
+          onModel={openModel}
+          notice={queueNotice}
+        />
+      )}
+      {adding && project && tree && !project.tree.error && <NewCard root={tree.root} at={nodeFor(tree, route.group)} onAdd={add} onClose={() => setAdding(false)} />}
+      {found && (
+        <Viewer
+          model={found.model}
+          project={found.project}
+          now={Date.now()}
+          onClose={closeModel}
+          actions={
+            found.project ? (
+              found.project.tree.error ? undefined : (
+                <Acts
+                  what="model"
+                  starred={!!found.model.starred}
+                  archived={!!found.model.archived}
+                  onStar={(starred) => flag(found.project!, { model: found.model.path }, { starred })}
+                  onArchive={(archived) => flag(found.project!, { model: found.model.path }, { archived })}
+                  onMove={() => setMoving(modelThing(found.project!, found.model))}
+                />
+              )
+            ) : (
+              <MoveActs what="model" onMove={() => setMoving(looseThing(found.model))} />
+            )
+          }
+        />
+      )}
+      {moving && library && <MoveCard library={library} thing={moving} onPick={(place) => void move(moving, place.project.id, place.group)} onClose={() => setMoving(null)} />}
+      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} changes={changes} onWritten={reload} />}
+      {creating && <NewProjectCard onCreate={create} onClose={() => setCreating(false)} />}
+      {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
+    </div>
+    </QueueContext.Provider>
+  );
+}

@@ -1,0 +1,7 @@
+# The print library's own cargo workspace (plan #924, "Rules every slice
+# inherits"): it joins neither `client/` nor `server/`. The root
+# `rust-toolchain.toml` still pins its toolchain, since rustup resolves that
+# file by walking up from here.
+[workspace]
+resolver = "2"
+members = ["service"]
