@@ -1,4 +1,4 @@
-// The print queue docked on the right (#933), after the prototype's: rows
+// The print queue docked on the right (#933), as plan #924 records it: rows
 // grouped by project, each project group folding, sub-headed by the
 // model's top-level group, each row with its thumbnail, name, the rest of
 // its path, a quantity stepper, its state (a click cycles queued, printing,

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The print library's login item (#936): runs the installed copy's
+     `serve` at login and keeps it running. A template: install.sh fills
+     every placeholder at install time from the operator's own home folder and
+     local config, so no real path is in this repo. Installed by hand into
+     ~/Library/LaunchAgents (../README.md, "Install"); no deploy script
+     touches it. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>net.twinion.print-library</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@BINARY@</string>
+    <string>serve</string>
+    <string>--config</string>
+    <string>@CONFIG@</string>
+    <string>--port</string>
+    <string>@PORT@</string>
+    <string>--page</string>
+    <string>@PAGE@</string>
+  </array>
+  <!-- launchd's own PATH holds no Homebrew; the scan runs git. -->
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>StandardOutPath</key>
+  <string>@LOG@</string>
+  <key>StandardErrorPath</key>
+  <string>@LOG@</string>
+</dict>
+</plist>

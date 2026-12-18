@@ -1,7 +1,7 @@
 // One project's card on the front page (#926): title and status, the
 // write-up's lead paragraph, the counts, the six-tick bar for which of the
 // write-up's growth sections exist, the word count and when it last changed.
-// Look and feel follow the prototype's front page, on the design system's
+// Look and feel follow the front page plan #924 records, on the design system's
 // tokens. Since #927 it opens the project, and a strip of up to four
 // thumbnails tops it, the fourth saying how many more there are. Since #932
 // a starred project shows the star beside its title, an archived one is

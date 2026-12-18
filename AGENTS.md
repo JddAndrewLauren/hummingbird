@@ -21,7 +21,8 @@ Each stack's CI workflow is canonical; these are the commands it runs.
 - **Sweeper** (root, `deploy.yml`): `python3 -m unittest discover -s tests`
 - **Print library** (`tools/print-library/`, `print-library.yml`): `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo test --workspace`; in `tools/print-library/page`:
-  `pnpm install --frozen-lockfile`, `pnpm test`, `pnpm run typecheck`, `pnpm run build`
+  `pnpm install --frozen-lockfile`, `pnpm test`, `pnpm run typecheck`, `pnpm run build`;
+  on macOS, in `tools/print-library`: `bash install/test-install.sh`
 - **Runner** (`runner/`, `runner.yml`) and **browser capture** (`tools/browser-capture/`,
   `browser-capture.yml`): `node --test`
 
