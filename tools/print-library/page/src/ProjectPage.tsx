@@ -175,6 +175,9 @@ export type WriteupSave = (edit: WriteupEdit, revision: string) => Promise<strin
  * opened on A and saved after it (before the reload draws B) is sent as B.
  * A revision the page did not write itself is never followed, so an edit
  * opened before an outside change still names the old one and is refused.
+ * The revision a write leaves is the newest, so any link out of it is
+ * dropped: after A -> B -> A (an edit and its undo), A is where the file
+ * is, not a step on the way to B.
  */
 export function useWriteupBase(onEdit: WriteupSave | undefined) {
   const next = useRef(new Map<string, string>());
@@ -187,7 +190,10 @@ export function useWriteupBase(onEdit: WriteupSave | undefined) {
       revision = r;
     }
     const written = await onEdit(edit, revision);
-    if (written !== revision) next.current.set(revision, written);
+    if (written !== revision) {
+      next.current.set(revision, written);
+      next.current.delete(written);
+    }
   };
 }
 

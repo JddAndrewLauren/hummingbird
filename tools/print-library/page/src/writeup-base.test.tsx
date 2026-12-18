@@ -111,4 +111,16 @@ describe("a write-up field open across a redraw", () => {
       ["title", "r2"],
     ]);
   });
+
+  it("an edit undone by the next one (A -> B -> A) leaves the base at A", async () => {
+    start();
+    // The second write puts the file's bytes, and so its revision, back to
+    // A (as an edit and its undo would), all before any reload lands.
+    const onEdit = vi.fn<WriteupSave>(async (_e, from) => (from === "rA" ? "rB" : "rA"));
+    draw(project("rA", "A bracket."), onEdit);
+    await leave(await edit("Edit description", "Changed."));
+    await leave(await edit("Edit title", "Back"));
+    await leave(await edit("Edit tags", "workshop, wall"));
+    expect(onEdit.mock.calls.map(([, r]) => r)).toEqual(["rA", "rB", "rA"]);
+  });
 });
