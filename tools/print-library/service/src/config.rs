@@ -8,7 +8,12 @@
 //! checkouts = "/Users/someone/notebook-checkouts"   # holds its other checkouts
 //! models = "/Users/someone/Synced/notebook-models"  # the synced model folder
 //! port = 4925                                        # optional; the page's slice uses it
+//! project_template = "templates/project.md"          # optional; New's template (#931)
 //! ```
+//!
+//! `project_template` is repo-relative to the main clone: the notebook's own
+//! project template, read when New makes a project (`crate::new_project`).
+//! Without it, New refuses and says so.
 //!
 //! It is read from `--config <path>`, else `$PRINT_LIBRARY_CONFIG`, else
 //! `~/.config/print-library/config.toml`. Every path is checked when the
@@ -35,6 +40,10 @@ pub struct Config {
     /// configures the whole service.
     #[serde(default)]
     pub port: Option<u16>,
+    /// The notebook's project template, repo-relative to the main clone
+    /// (#931). Checked when New uses it, not here.
+    #[serde(default)]
+    pub project_template: Option<String>,
 }
 
 #[derive(Debug)]
@@ -124,7 +133,7 @@ impl Config {
                 });
             }
         }
-        Ok(Config { main_clone, checkouts, models, port: self.port })
+        Ok(Config { main_clone, checkouts, models, port: self.port, project_template: self.project_template })
     }
 }
 

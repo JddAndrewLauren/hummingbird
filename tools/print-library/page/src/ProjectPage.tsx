@@ -1,7 +1,7 @@
 // Inside one project (#927, #929): the breadcrumbs across the top, the
 // outline of its groups on the left, and on the right the open level: the
-// project's top level (the write-up's header, read-only, with a way to read
-// the whole write-up in the reader, #928) or a group (its
+// project's top level (the write-up's header, with a way to read the whole
+// write-up in the reader, #928) or a group (its
 // name, description, kind, a part's status and an iteration's state, each
 // edited in place). Under either: its child groups as cards, sectioned by
 // kind with the kind's one-line meaning, then the files directly in it,
@@ -20,8 +20,18 @@
 // Pure: it draws what it is given, so the tests render it without a server;
 // `onEdit` absent draws it read-only, `onFlag` absent draws no star or
 // archive, and `onMove` absent offers no move.
+//
+// Since #931 the write-up's header is edited where it is shown too
+// (`onEditWriteup`): its title, status, tags, description and next step.
+// Click, type, Enter or click away to save, Escape to cancel; the status is
+// a choice from the write-up's vocabulary and the next step a markdown text
+// box (Cmd/Ctrl+Enter or click away saves it). Each save names the
+// write-up's revision as it was when its field opened (or, for the status,
+// when it was chosen), moved on only by this page's own writes
+// (`useWriteupBase`): so a change made on disk while a field is open is
+// refused, never overwritten, and saving two fields in a row is not.
 import { BookOpen, ChevronRight, FilePlus2, FileX2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Acts, ArchivedChip, MoveActs, WithActs } from "./Acts";
 import type { FlagTarget, GroupPatch } from "./api";
@@ -39,6 +49,11 @@ import { QueueAll } from "./QueueButton";
 import { Outline } from "./Outline";
 import { StatusPill } from "./ProjectCard";
 import { buildTree, KIND_WORDS, KINDS, nodeFor, PART_STATUSES, pathTo, type Node } from "./tree";
+import { parseTags, tagsText, type WriteupEdit } from "./writes";
+
+/** The write-up's status vocabulary, in the order the choice offers it: the
+ * list a part's status uses too (the service's `groups::STATUSES`). */
+export const STATUSES = PART_STATUSES;
 
 export interface ProjectPageProps {
   project: Project;
@@ -68,6 +83,10 @@ export interface ProjectPageProps {
   onMove?: (thing: Thing, dest: string | null) => void;
   /** Opens the Move picker for a group, a model or a wanted model. */
   onPickMove?: (thing: Thing) => void;
+  /** Saves one field of the write-up (#931); absent, nothing is editable.
+   * It rejects when the write is refused, and the field puts its old text
+   * back. */
+  onEditWriteup?: WriteupSave;
 }
 
 /** One thing's actions: star and archive (with `onFlag`) and Move (with
@@ -80,7 +99,7 @@ function actsOf(onFlag: ProjectPageProps["onFlag"], what: string, target: FlagTa
 const nothing = () => {};
 const plain = (e: React.MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
 
-export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, notice = null, readHref, onRead, onFlag, showArchived = false, onShowArchived = nothing, onMove, onPickMove }: ProjectPageProps) {
+export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, onEditWriteup, notice = null, readHref, onRead, onFlag, showArchived = false, onShowArchived = nothing, onMove, onPickMove }: ProjectPageProps) {
   const tree = useMemo(() => buildTree(p, showArchived), [p, showArchived]);
   const node = nodeFor(tree, group);
   const crumbs = pathTo(node);
@@ -173,7 +192,7 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
           {node.group ? (
             <GroupHead node={node} revision={p.tree.revision} onEdit={onEdit} acts={actsOf(onFlag, "group", { group: node.group.id }, node, pickMove && (() => pickMove(groupThing(p, node))))} extra={<QueueAll tree={tree} node={node} />} />
           ) : (
-            <WriteupHead project={p} readHref={readHref} onRead={onRead} acts={actsOf(onFlag, "project", {}, p.tree)} extra={<QueueAll tree={tree} node={node} />} />
+            <WriteupHead project={p} readHref={readHref} onRead={onRead} acts={actsOf(onFlag, "project", {}, p.tree)} extra={<QueueAll tree={tree} node={node} />} onEdit={onEditWriteup} />
           )}
           <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} onFlag={onFlag} project={p} drag={drag} onPickMove={pickMove} />
         </div>
@@ -182,21 +201,82 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
   );
 }
 
-function WriteupHead({ project: p, readHref, onRead, acts, extra }: { project: Project; readHref?: string; onRead?: () => void; acts?: ReactNode; extra?: ReactNode }) {
+/** Saves one write-up field against `revision`, answering the revision the
+ * write left behind. */
+export type WriteupSave = (edit: WriteupEdit, revision: string) => Promise<string>;
+
+/**
+ * Wraps `onEdit` so each save names the revision its edit began on, moved
+ * on through this page's own writes and nothing else (#931 review). A
+ * write from revision A that leaves B is remembered as A -> B, so an edit
+ * opened on A and saved after it (before the reload draws B) is sent as B.
+ * A revision the page did not write itself is never followed, so an edit
+ * opened before an outside change still names the old one and is refused.
+ * The revision a write leaves is the newest, so any link out of it is
+ * dropped: after A -> B -> A (an edit and its undo), A is where the file
+ * is, not a step on the way to B.
+ */
+export function useWriteupBase(onEdit: WriteupSave | undefined) {
+  const next = useRef(new Map<string, string>());
+  if (!onEdit) return undefined;
+  return async (edit: WriteupEdit, from: string): Promise<void> => {
+    let revision = from;
+    const seen = new Set([revision]);
+    for (let r = next.current.get(revision); r !== undefined && !seen.has(r); r = next.current.get(r)) {
+      seen.add(r);
+      revision = r;
+    }
+    const written = await onEdit(edit, revision);
+    if (written !== revision) {
+      next.current.set(revision, written);
+      next.current.delete(written);
+    }
+  };
+}
+
+function WriteupHead({ project: p, readHref, onRead, acts, extra, onEdit }: { project: Project; readHref?: string; onRead?: () => void; acts?: ReactNode; extra?: ReactNode; onEdit?: WriteupSave }) {
+  const save = useWriteupBase(onEdit);
   return (
     <section className="project-head">
+      {save && <Editable as="h2" label="Title" className="project-title" value={p.title} placeholder="Name this project" base={p.revision} onSave={(value, from) => save({ field: "title", value }, from ?? p.revision)} />}
       <div className="tags">
         {acts}
         {p.tree.archived && <span className="tag">archived</span>}
-        <StatusPill status={p.status} />
-        {p.tags.map((t) => (
-          <span key={t} className="tag">
-            {t}
-          </span>
-        ))}
+        {onEdit ? (
+          <select
+            className={`pill sel st-${p.status && (STATUSES as readonly string[]).includes(p.status) ? p.status : "none"}`}
+            aria-label="Status"
+            title="The project's status"
+            value={p.status ?? ""}
+            onChange={(e) => save!({ field: "status", value: e.target.value }, p.revision).catch(nothing)}
+          >
+            {p.status === null && <option value="">no status</option>}
+            {p.status !== null && !(STATUSES as readonly string[]).includes(p.status) && <option value={p.status}>{p.status}</option>}
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <StatusPill status={p.status} />
+        )}
+        {onEdit ? (
+          <TagsField tags={p.tags} base={p.revision} onSave={(tags, from) => save!({ field: "tags", value: tags }, from)} />
+        ) : (
+          p.tags.map((t) => (
+            <span key={t} className="tag">
+              {t}
+            </span>
+          ))
+        )}
         {extra}
       </div>
-      {p.description && <p className="lead">{p.description}</p>}
+      {onEdit ? (
+        <Editable label="Description" className="lead" value={p.description} placeholder="Add a description" base={p.revision} onSave={(value, from) => save!({ field: "description", value }, from ?? p.revision)} />
+      ) : (
+        p.description && <p className="lead">{p.description}</p>
+      )}
       {readHref && onRead && (
         <a
           className="btn"
@@ -212,11 +292,18 @@ function WriteupHead({ project: p, readHref, onRead, acts, extra }: { project: P
           Read the whole project
         </a>
       )}
-      {p.next_step && (
+      {onEdit ? (
         <div className="card accent next-step">
           <span className="hb-meta">Next step</span>
-          <p>{p.next_step}</p>
+          <Editable label="Next step" multiline value={p.next_step} placeholder="What to do next — markdown" base={p.revision} onSave={(value, from) => save!({ field: "next_step", value }, from ?? p.revision)} />
         </div>
+      ) : (
+        p.next_step && (
+          <div className="card accent next-step">
+            <span className="hb-meta">Next step</span>
+            <p>{p.next_step}</p>
+          </div>
+        )
       )}
     </section>
   );
@@ -394,5 +481,74 @@ function MissingCard({ missing: m }: { missing: Missing }) {
         <span className="hb-meta">missing — kept in library.yaml</span>
       </div>
     </div>
+  );
+}
+
+/** The tags as chips, edited as one comma-separated line: click (or Enter)
+ * to edit, Enter or click away to save, Escape to cancel. */
+export function TagsField({ tags, base, onSave }: { tags: string[]; base: string; onSave: (tags: string[], from: string) => Promise<void> }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  // The revision the field opened on (#931 review): see `useWriteupBase`.
+  const opened = useRef(base);
+  const open = () => {
+    opened.current = base;
+    setDraft(tagsText(tags));
+  };
+  const field = useRef<HTMLInputElement>(null);
+  const editing = draft !== null;
+  useEffect(() => {
+    if (editing) field.current?.focus();
+  }, [editing]);
+  const save = () => {
+    if (draft === null) return;
+    const next = parseTags(draft);
+    setDraft(null);
+    if (tagsText(next) !== tagsText(tags)) onSave(next, opened.current).catch(nothing);
+  };
+  if (editing) {
+    return (
+      <input
+        ref={field}
+        className="ed-field tags-field"
+        aria-label="Tags"
+        placeholder="Tags, separated by commas"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            setDraft(null);
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            save();
+          }
+        }}
+      />
+    );
+  }
+  return (
+    <span
+      className={`ed tags-ed ${tags.length ? "" : "ph"}`}
+      role="button"
+      tabIndex={0}
+      title="Edit tags"
+      aria-label={`Tags: ${tags.length ? tagsText(tags) : "none"}. Edit`}
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          open();
+        }
+      }}
+    >
+      {tags.length
+        ? tags.map((t) => (
+            <span key={t} className="tag">
+              {t}
+            </span>
+          ))
+        : "Add tags"}
+    </span>
   );
 }

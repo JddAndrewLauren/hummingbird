@@ -26,6 +26,7 @@ const project = (id: string, revision: string, groups: Group[]): Project => ({
   sections: [],
   words: 0,
   front_matter: "ok",
+  revision: "w1",
   counts: { models: 0, sources: 0, log: 0, links: 0 },
   changed: null,
   next_step: "",

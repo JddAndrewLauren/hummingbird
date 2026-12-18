@@ -24,6 +24,11 @@
 // another project takes the page with it. A loose model moves into a
 // project from its viewer.
 //
+// Since #931 the write-up writes too: a project's write-up fields are edited
+// on its page, the reader's Edit writes a document's markdown, and New on
+// the front page starts a project. After each of those the library is read
+// again; a refused one reads it again too and says so above the page.
+//
 // The print queue (#933) docks on the right, beside the column holding the
 // header and the page; the header's button opens and closes it, kept in the
 // browser. The queue is read from its own route and handed to the cards and
@@ -60,6 +65,8 @@ import { Shelf } from "./Shelf";
 import { applyTheme, initialTheme, type Theme } from "./theme";
 import { buildTree, nodeFor, pathTo, type Tree } from "./tree";
 import { Viewer } from "./Viewer";
+import { NewProjectCard } from "./NewProjectCard";
+import { createProject, editField, WriteRefused as MarkdownRefused, type WriteupEdit } from "./writes";
 
 function orderFromUrl(): Order {
   const v = new URLSearchParams(location.search).get("order");
@@ -95,6 +102,8 @@ export function App() {
   const [route, setRoute] = useState<Route>(() => parseRoute(location.search));
   const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [creating, setCreating] = useState(false);
+  /** What the last write came to, when it is worth saying (#931). */
   const [notice, setNotice] = useState<string | null>(null);
   const [changes, setChanges] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
@@ -104,15 +113,22 @@ export function App() {
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
 
+  // One refresher for the change notices (#935) and the page's own writes
+  // (#931): it reads the scan, and redraws only when it changed.
+  const refresh = useMemo(
+    () =>
+      createRefresher(
+        fetchScanText,
+        (text) => {
+          setLibrary(JSON.parse(text) as Library);
+          setError(null);
+        },
+        (e) => setError(e.message),
+      ),
+    [],
+  );
+  const reload = refresh;
   useEffect(() => {
-    const refresh = createRefresher(
-      fetchScanText,
-      (text) => {
-        setLibrary(JSON.parse(text) as Library);
-        setError(null);
-      },
-      (e) => setError(e.message),
-    );
     const refreshQueue = createRefresher(
       fetchQueueText,
       (text) => setQueue(JSON.parse(text) as Queue),
@@ -125,7 +141,7 @@ export function App() {
       void refresh();
       void refreshQueue();
     });
-  }, []);
+  }, [refresh]);
   useEffect(() => applyTheme(theme, false), [theme]);
   useEffect(() => {
     const pop = () => setRoute(parseRoute(location.search));
@@ -187,6 +203,29 @@ export function App() {
     (path: string) => go({ project: route.project, group: route.group, model: null, doc: path }, docEntry(route.doc ? docDepth() + 1 : 1)),
     [route.project, route.group, route.doc, go],
   );
+
+  const editWriteup = (p: Project) => (edit: WriteupEdit, revision: string) =>
+    editField(p, revision, edit).then(
+      (written) => {
+        setNotice(null);
+        void reload();
+        return written.revision;
+      },
+      (e: Error) => {
+        if (e instanceof MarkdownRefused && e.stale) {
+          setNotice("Not saved — the write-up changed on disk since it was read, so nothing was written. The page now shows it as it is on disk.");
+          reload();
+        } else setNotice(`Not saved — ${e.message}`);
+        throw e;
+      },
+    );
+  const create = (title: string) =>
+    createProject(title).then(async ({ id }) => {
+      await reload();
+      setCreating(false);
+      setNotice(null);
+      go({ project: id, model: null });
+    });
 
   const pick = (hit: Hit) => {
     setSearching(false);
@@ -325,17 +364,19 @@ export function App() {
       return next;
     });
 
-  // `c` opens New inside a project, unless something is being typed.
+  // `c` opens New (inside a project its groups', on the front page a new
+  // project's, #931), unless something is being typed.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "c" || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || !project || route.model || route.doc || searching) return;
-      if (isEditable(e.target)) return;
+      if (e.key !== "c" || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || !library || route.model || route.doc || searching) return;
+      if (isEditable(e.target) || (route.project && !project)) return;
       e.preventDefault();
-      setAdding(true);
+      if (project) setAdding(true);
+      else setCreating(true);
     };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
-  }, [project, route.model, route.doc, searching]);
+  }, [library, project, route.project, route.model, route.doc, searching]);
   const found = library && route.model ? findModel(library, route.model) : null;
   const openModel = (m: Model) => go({ project: route.project, group: route.group, model: m.path });
   const modelHref = (m: Model) => href({ project: route.project, group: route.group, model: m.path });
@@ -364,7 +405,7 @@ export function App() {
         theme={theme}
         onTheme={toggleTheme}
         onSearch={() => setSearching(true)}
-        onNew={project ? () => setAdding(true) : undefined}
+        onNew={project ? () => setAdding(true) : library ? () => setCreating(true) : undefined}
         queue={queue ? { open: queueOpen, left: leftToPrint(queue.rows), onToggle: toggleQueue } : undefined}
       />
       <main className="main">
@@ -399,6 +440,7 @@ export function App() {
             notice={notice}
             readHref={docHref(`${project.path}/README.md`)}
             onRead={() => openDoc(`${project.path}/README.md`)}
+            onEditWriteup={editWriteup(project)}
             onFlag={project.tree.error ? undefined : (target, flags) => void flag(project, target, flags)}
             showArchived={showArchived}
             onShowArchived={() => setShowArchived((v) => !v)}
@@ -469,7 +511,8 @@ export function App() {
         />
       )}
       {moving && library && <MoveCard library={library} thing={moving} onPick={(place) => void move(moving, place.project.id, place.group)} onClose={() => setMoving(null)} />}
-      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} changes={changes} />}
+      {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} changes={changes} onWritten={reload} />}
+      {creating && <NewProjectCard onCreate={create} onClose={() => setCreating(false)} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>
     </QueueContext.Provider>

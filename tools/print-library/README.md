@@ -75,11 +75,16 @@ main_clone = "/Users/someone/notebook"            # the notebook's main clone
 checkouts = "/Users/someone/notebook-checkouts"   # the folder holding its other checkouts
 models = "/Users/someone/Synced/notebook-models"  # the synced model folder
 port = 4925                                       # optional: the page's port (default 4925)
+project_template = "templates/project.md"         # optional: New's template, repo-relative to the main clone
 ```
 
 Each path must be a readable folder; a missing or unreadable one stops the
 run with an error naming the key and the path. The synced model folder may
 not sit inside the main clone or the checkouts folder, nor hold either.
+
+`project_template` names the notebook's own project template, the file New
+copies (see "Editing and New" below). It is read from the notebook each
+time, never copied into this repo; without it New says so and makes nothing.
 
 A checkout is any immediate subfolder of the checkouts folder with a `.git`
 folder or file (so `git worktree`s count). Others are skipped.
@@ -243,12 +248,70 @@ Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen
 (`page/src/preview.ts`).
 
+### Editing and New (#931)
+
+On a project page the write-up's **title**, **status**, **tags**,
+**description** and **next step** are edited where they are shown: click
+(or focus and Enter), type, then Enter or click away to save, Escape to
+cancel. The status is a choice from the vocabulary; tags are one
+comma-separated line; the next step is a markdown text box (Cmd/Ctrl+Enter
+or click away saves it). After a save the page reads the library again, so
+the header, the breadcrumbs and the front-page card all show it.
+
+Each edit rewrites only its own part of the write-up and leaves every other
+byte as it was, comments, key order, blank lines and line endings included
+(`service/src/edit.rs`). Where each field lives, which is where the
+notebook's project template puts it:
+
+| Field | In the write-up | What an edit does |
+| --- | --- | --- |
+| title | the first `# ` heading, before any `## ` | replaces that line; adds one at the top of the body if there is none |
+| status | `status:` in the front matter | replaces the value, keeping the spacing and any `# comment`; adds the key (or a front matter) if missing |
+| tags | `tags:` in the front matter, inline `[a, b]` | as status |
+| description | the first paragraph after the title, before the first `## ` | replaces that paragraph with one line; `<!-- -->` lines in it are kept |
+| next step | the text under `## Next step`, up to the next `## ` | replaces that text, keeping the blank lines around it; adds the section at the end if missing |
+
+An edit the file's shape cannot take safely is refused, never guessed at: a
+new key in a front matter that is never closed, tags written as a block
+list, a next step holding a `## ` line, a description in a write-up with no
+title. The reader's raw editor covers those.
+
+The **reader** has **Edit** for a write-up (`projects/<id>/README.md`) or a
+note (under `kb/` or `resources/`): it swaps the rendered document for its
+raw markdown, front matter and all. **Done** (or Cmd/Ctrl+Enter) writes it
+and shows it rendered; Cancel or Escape leaves without writing.
+
+**New** on the front page's header (or `c`) starts a project: a title, then
+Create.
+The service makes `projects/<folder>/README.md` from the notebook's own
+template (`project_template`), with the title put in its `# ` heading and
+today's date (the page's) in its `started`, `created` or `date` front matter
+key, where it has one, and in place of every literal `YYYY-MM-DD`. The
+folder is named from the title (lower-case letters, digits and dashes, at
+most 60 characters) and never collides with an existing folder in the main
+clone or the synced model folder, regardless of case: a second "Bench light"
+gets `bench-light-2` (`service/src/new_project.rs`). Inside a project New
+(and `c`) adds a group or a wanted model instead (#929, below).
+
+**Safe writes.** Every write names the revision of the file as it was when
+its edit began: when a field or the reader's editor opened, or the status
+was chosen. A redraw while it is open, from a change notice or a reload,
+does not move that revision. Only the page's own writes move it on, so two
+saves in a row are not refused. A file that changed on disk since the edit
+began is never overwritten: the write
+is refused, nothing is written, and the page shows the file as it is now (a
+field edit reads the library again and says so above the page; the reader
+shows the new content, with the unsaved text kept beside it to copy from).
+A write goes to a temporary file beside the target and is renamed over it,
+so the file is always whole (`service/src/files.rs`). The page never writes a
+model file, and never deletes or renames anything.
+
 **Loopback only.** The service binds `127.0.0.1`, refuses a request whose
 `Host` is not a loopback name with its own port, and refuses a write whose
-`Origin` is not its own page (`service/src/server.rs`). It reads the
-notebook and writes two kinds of file there, each project's `library.yaml`
-and the notebook's `queue.yaml` (both below); model files are never
-written, moved or deleted.
+`Origin` is not its own page (`service/src/server.rs`). It writes three
+kinds of file in the notebook: each project's `library.yaml` and the
+notebook's `queue.yaml` (both below), and markdown (write-ups and notes,
+as above); model files are never written, moved or deleted.
 
 The routes:
 
@@ -291,11 +354,21 @@ The routes:
   anything into where it already is, a model path that is not a plain
   relative path inside the synced folder (422), a stale revision on either
   side (409). The scan ignores such a path listed in a hand-edited file.
+- `GET /api/source/<path>`: a markdown document's raw text and revision
+  for the reader's editor, confined like the doc route, with `editable`
+  saying whether `PUT` takes it; `PUT` writes its whole text (#931).
+- `PATCH /api/writeup/<id>`: one field of a project's write-up (#931).
+- `POST /api/projects`: a new project from the template (#931).
 - `GET /api/queue` and its writes (#933): `POST /api/queue` `{revision,
   models}` adds, `PATCH /api/queue/<index>` `{revision, qty?, state?}`,
   `DELETE /api/queue/<index>` `{revision}` and `POST
   /api/queue/clear-printed` `{revision}`. Each write answers the queue read
   afresh; the statuses are the group writes'.
+
+Each write names the revision it was based on and is answered 409, with
+the file as it is now, when the file changed on disk since; the routes'
+bodies are in `service/src/server.rs`'s header. The scan's projects carry
+their write-up's `revision`.
 
 ## queue.yaml
 
@@ -413,9 +486,12 @@ up: one large project with designs, parts, variations and iterations (and
 one model with no STL), its `library.yaml` nesting them with an empty part,
 a wanted model and an entry whose file is gone; a few flat ones; one
 write-up with no front matter, one whose front matter is never closed; two
-loose model folders; and a few notes under `kb/` and `resources/` (one with
-an image), linked to and from the herb planter's write-up; and a `queue.yaml` with rows
-from two projects (one printing, one printed, one whose file is gone).
+loose model folders; a few notes under `kb/` and `resources/` (one with
+an image), linked to and from the herb planter's write-up; a `queue.yaml`
+with rows from two projects (one printing, one printed, one whose file is
+gone); and an invented project template (`templates/project.md`) that the
+demo's config names, so New works. Everything the page writes goes into
+the temp copy.
 
 Two rigs in `docs/agents/rigs.yaml` run the page: `print-library-demo`
 (the fixture, fresh on every start) and `print-library-live` (the

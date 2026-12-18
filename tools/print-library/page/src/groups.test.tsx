@@ -35,6 +35,7 @@ const groups: Group[] = [
 const project = (gs: Group[] = groups): Project => ({
   id: "herb-planter",
   path: "projects/herb-planter",
+  revision: "r0",
   title: "Modular herb planter",
   status: "designing",
   tags: [],

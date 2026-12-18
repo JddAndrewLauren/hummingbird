@@ -22,6 +22,7 @@ const project = (id: string, title: string, groups: Group[], models: Model[], er
   sections: [],
   words: 0,
   front_matter: "ok",
+  revision: "w1",
   counts: { models: models.length, sources: 0, log: 0, links: 0 },
   changed: null,
   next_step: "",

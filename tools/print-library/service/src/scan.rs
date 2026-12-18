@@ -40,6 +40,9 @@
 //! in it or under `resources/`. Sorted by path. Search finds them by name;
 //! the reader opens them through the doc route (`crate::server`).
 //!
+//! **revision** (#931) is the write-up's [`crate::files::revision`], which
+//! a field edit names (`crate::server`'s write-up route).
+//!
 //! **tree** (#929): the project's `library.yaml`, as `crate::groups`
 //! reads it: its groups, wanted models and missing entries, and the
 //! revision a write must name. Each model's **group** is the group its entry
@@ -114,6 +117,9 @@ pub struct Project {
     pub changed: Option<i64>,
     /// The write-up's `## Next step` text; empty when there is none.
     pub next_step: String,
+    /// The revision of the write-up's bytes (`crate::files::revision`): what
+    /// an edit names, so one made against an older read is refused (#931).
+    pub revision: String,
     /// The project's models in the synced folder, sorted by path.
     pub models: Vec<Model>,
     /// The project's source files in the main clone, sorted by path.
@@ -295,7 +301,9 @@ fn project_owned(main_clone: &Path, models: &Path, id: &str, owners: &BTreeMap<S
     let id = id.to_string();
     {
         let folder = main_clone.join(PROJECTS_DIR).join(&id);
-        let Ok(text) = fs::read_to_string(folder.join("README.md")) else { return Ok(None) };
+        let Ok(bytes) = fs::read(folder.join("README.md")) else { return Ok(None) };
+        let revision = crate::files::revision(&bytes);
+        let Ok(text) = String::from_utf8(bytes) else { return Ok(None) };
         let w = writeup::parse(&text);
         let path = format!("{PROJECTS_DIR}/{id}");
 
@@ -358,6 +366,7 @@ fn project_owned(main_clone: &Path, models: &Path, id: &str, owners: &BTreeMap<S
             counts: Counts { models: live, sources: sources.len(), log: w.log_entries, links: w.links },
             changed: last_commit(main_clone, &path).max(newest_model),
             next_step: w.next_step,
+            revision,
             models: model_list,
             sources,
             tree,
