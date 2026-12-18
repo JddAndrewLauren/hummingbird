@@ -106,6 +106,7 @@ fn fixture() -> Fixture {
         checkouts: root.join("checkouts"),
         models: root.join("synced-models"),
         port: None,
+        project_template: None,
     }
     .check()
     .unwrap();

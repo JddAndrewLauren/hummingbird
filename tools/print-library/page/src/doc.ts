@@ -62,9 +62,3 @@ export function bodyOf(raw: string): string {
   const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(raw);
   return m ? raw.slice(m[0].length) : raw;
 }
-
-export async function fetchDoc(path: string): Promise<string> {
-  const res = await fetch(docUrl(path));
-  if (!res.ok) throw new Error(res.status === 404 ? "it is not in the notebook" : `the notebook answered ${res.status}`);
-  return res.text();
-}

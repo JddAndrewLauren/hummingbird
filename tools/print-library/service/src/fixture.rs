@@ -5,7 +5,8 @@
 //!
 //! - `notebook/`: the notebook's text, copied into a new git repo with one
 //!   commit per project, dated from `history.toml`, then one for its notes
-//!   (`kb/`, `resources/`, #928);
+//!   (`kb/`, `resources/`, #928) and its invented project template
+//!   (`templates/project.md`, #931);
 //! - `models/`: the synced model folder, copied with each file's
 //!   modification time set from `history.toml`;
 //! - `notebook/queue.yaml` (#933): the print queue, committed last;
@@ -39,9 +40,14 @@ pub struct Built {
     pub main_clone: PathBuf,
     pub checkouts: PathBuf,
     pub models: PathBuf,
-    /// A config file naming the three folders above.
+    /// A config file naming the three folders above, and the template.
     pub config: PathBuf,
+    /// The fixture's invented project template, repo-relative (#931).
+    pub project_template: Option<String>,
 }
+
+/// Where the fixture notebook keeps its invented project template (#931).
+pub const TEMPLATE: &str = "templates/project.md";
 
 #[derive(Debug)]
 pub enum FixtureError {
@@ -121,7 +127,9 @@ pub fn build(source: &Path, dest: &Path) -> Result<Built, FixtureError> {
     }
     // The notes (#928) go in one last commit, dated with the newest project,
     // so the clone is clean and no project's own last commit moves.
-    let notes: Vec<&str> = crate::scan::NOTES_DIRS.iter().copied().filter(|d| main_clone.join(d).is_dir()).collect();
+    // The project template (#931) rides in the same commit.
+    let notes: Vec<&str> =
+        crate::scan::NOTES_DIRS.iter().copied().chain(["templates"]).filter(|d| main_clone.join(d).is_dir()).collect();
     if !notes.is_empty() {
         let newest = history.projects.values().map(|d| d.committed.as_str()).max().unwrap_or("1970-01-01");
         let mut add = vec!["add", "--"];
@@ -137,14 +145,18 @@ pub fn build(source: &Path, dest: &Path) -> Result<Built, FixtureError> {
     }
 
     let config = dest.join("config.toml");
-    let body = format!(
+    let project_template = main_clone.join(TEMPLATE).is_file().then(|| TEMPLATE.to_string());
+    let mut body = format!(
         "# Written by the fixture builder (src/fixture.rs); a throwaway copy.\nmain_clone = {:?}\ncheckouts = {:?}\nmodels = {:?}\n",
         main_clone.display().to_string(),
         checkouts.display().to_string(),
         models.display().to_string()
     );
+    if let Some(t) = &project_template {
+        body.push_str(&format!("project_template = {t:?}\n"));
+    }
     fs::write(&config, body).map_err(io_err("writing config.toml"))?;
-    Ok(Built { main_clone, checkouts, models, config })
+    Ok(Built { main_clone, checkouts, models, config, project_template })
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), FixtureError> {

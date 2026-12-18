@@ -30,6 +30,7 @@ const models = [
 const project: Project = {
   id: "herb-planter",
   path: "projects/herb-planter",
+  revision: "r0",
   title: "Modular herb planter",
   status: "designing",
   tags: ["garden", "kitchen"],

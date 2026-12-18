@@ -11,7 +11,7 @@ const PORT: u16 = 4926;
 fn site(page: &std::path::Path) -> (tempfile::TempDir, Site) {
     let dir = tempfile::tempdir().unwrap();
     let built = fixture::build(&fixture::shipped(), dir.path()).unwrap();
-    let site = Site { main_clone: built.main_clone, models: built.models, page: page.to_path_buf(), port: PORT };
+    let site = Site { main_clone: built.main_clone, models: built.models, page: page.to_path_buf(), port: PORT, template: built.project_template };
     (dir, site)
 }
 
@@ -57,7 +57,7 @@ fn the_scan_route_returns_every_project() {
     assert_eq!(projects.len(), 7);
     assert_eq!(json["loose"].as_array().unwrap().len(), 2);
     let first = &projects[0];
-    for key in ["id", "path", "title", "status", "tags", "description", "sections", "words", "front_matter", "counts", "changed", "next_step", "models", "sources"] {
+    for key in ["id", "path", "title", "status", "tags", "description", "sections", "words", "front_matter", "counts", "changed", "next_step", "revision", "models", "sources"] {
         assert!(first.get(key).is_some(), "missing `{key}` in {first}");
     }
     for key in ["models", "sources", "log", "links"] {
@@ -74,8 +74,11 @@ fn a_write_from_another_origin_is_refused() {
         let r = handle(&site, "POST", "/api/projects", host, origin);
         assert_eq!(r.status, 403, "{origin:?}");
     }
-    // Its own page's origin passes the rule; no route writes yet.
+    // Its own page's origin passes the rule, and the route then reads the
+    // body (#931): an empty one is wrong.
     let r = handle(&site, "POST", "/api/projects", host, Some("http://127.0.0.1:4926"));
+    assert_eq!(r.status, 422);
+    let r = handle(&site, "DELETE", "/api/projects", host, Some("http://127.0.0.1:4926"));
     assert_eq!(r.status, 405);
 }
 

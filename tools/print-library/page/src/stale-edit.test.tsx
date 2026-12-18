@@ -19,6 +19,7 @@ const sw = (note: string): Group => ({ id: "sw", name: "Self-watering", kind: "d
 const project = (revision: string, note: string): Project => ({
   id: "herb-planter",
   path: "projects/herb-planter",
+  revision: "r0",
   title: "Modular herb planter",
   status: "designing",
   tags: [],

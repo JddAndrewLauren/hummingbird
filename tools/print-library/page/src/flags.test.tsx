@@ -26,6 +26,7 @@ const g = (id: string, name: string, kind: string, parent: string | null, more: 
 const herb = (more: { groups?: Group[]; models?: Model[]; starred?: boolean; archived?: boolean } = {}): Project => ({
   id: "herb-planter",
   path: "projects/herb-planter",
+  revision: "r0",
   title: "Modular herb planter",
   status: "designing",
   tags: [],

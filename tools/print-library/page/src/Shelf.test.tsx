@@ -10,6 +10,7 @@ const DAY = 86_400;
 const p = (id: string, over: Partial<Project>): Project => ({
   id,
   path: `projects/${id}`,
+  revision: "r0",
   title: id,
   status: null,
   tags: [],

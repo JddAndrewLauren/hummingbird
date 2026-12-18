@@ -2,10 +2,10 @@
 // wordmark, the page title, a count, and light/dark. Inside a project
 // (#927) the title is the project's and the wordmark is a way back to the
 // front page. Search (#928) sits on the right, where hummingbird puts it,
-// and its card hangs from the button. New (#929) sits beside it and adds a
-// group or a wanted model inside a project; on the front page it is not
-// offered yet. The print queue's button (#933) opens and closes the panel;
-// closed, it shows how many are left to print.
+// and its card hangs from the button. New sits beside it: inside a project
+// it adds a group or a wanted model (#929), on the front page it starts a
+// project (#931). The print queue's button (#933) opens and closes the
+// panel; closed, it shows how many are left to print.
 import { ChevronRight, Feather, Moon, Printer, Search, Sun } from "lucide-react";
 import { SEARCH_TRIGGER_ID } from "./SearchCard";
 import type { Theme } from "./theme";

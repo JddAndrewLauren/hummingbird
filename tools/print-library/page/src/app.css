@@ -206,6 +206,11 @@ a.card { display: block; color: inherit; text-decoration: none; }
 .btn.primary:not([disabled]):hover { background: var(--accent-hover); border-color: transparent; box-shadow: var(--shadow-accent); }
 .btn.primary:not([disabled]):active { background: var(--accent-press); }
 .btn.primary[disabled] { background: var(--surface-quiet); color: var(--text-muted); }
+.hb-header .btn.primary { height: 36px; }
+.reader-head .btn { flex: none; }
+.iconbtn[disabled] { color: var(--text-muted); cursor: not-allowed; background: transparent; }
+.iconbtn.sm { width: 28px; height: 28px; flex: none; }
+
 
 .crumb { display: inline-flex; align-items: center; gap: 6px; }
 .notice { max-width: 72ch; margin-bottom: var(--space-6); padding: 10px 14px; border-radius: var(--radius-md); background: var(--surface-quiet);
@@ -279,6 +284,28 @@ select.pill.sel.st-none, select.pill.sel.st-shelved { background: transparent; }
   .split { grid-template-columns: 1fr; }
   .outline { position: static; max-height: 40vh; border: 1px solid var(--border-subtle); border-radius: var(--radius-card); padding: 6px; background: var(--surface-card); }
 }
+
+/* --- editing a write-up in place, the reader's editor and New (#931) ----
+   The in-place field, the accent button and the status choice are #929's
+   rules above; these add the write-up's own fields. */
+input.ed-field.lead, input.ed-field.desc { font: var(--type-body); letter-spacing: normal; width: 100%; }
+textarea.ed-field { min-height: 6em; }
+.project-title { font: var(--type-h2); letter-spacing: var(--tracking-heading); color: var(--text-primary); overflow-wrap: anywhere; }
+input.ed-field.project-title { width: 100%; }
+.next-step .ed { white-space: pre-line; }
+.tags-ed { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 24px; font: var(--type-body-sm); }
+input.ed-field.tags-field { display: inline-block; width: auto; flex: 1; min-width: 24ch; max-width: 48ch; margin: 0; padding: 2px 8px; font: var(--type-body-sm); letter-spacing: normal; }
+
+.notice.error { display: flex; align-items: flex-start; gap: var(--space-4); flex-wrap: wrap; color: var(--status-danger-fg); background: var(--status-danger-bg); }
+.notice.error > p { flex: 1; min-width: 0; }
+.notice.error details { flex-basis: 100%; color: var(--text-secondary); }
+.notice.error summary { cursor: pointer; font-weight: var(--weight-semibold); }
+
+.raw { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--space-4); height: 100%; }
+.raw-text { width: 100%; min-height: min(560px, 62vh); height: 100%; padding: var(--space-5); border: 1px solid var(--border-default); border-radius: var(--radius-control);
+  background: var(--surface-card); color: var(--text-primary); font: 13px/1.6 var(--font-mono); resize: none; outline: none; tab-size: 4; }
+.raw-text:focus { border-color: var(--accent); box-shadow: var(--ring-focus); }
+.raw-text.mine { min-height: 160px; margin-top: var(--space-3); resize: vertical; }
 
 /* --- star and archive (#932) --------------------------------------------
    Two small buttons on every project, group and model: hung on a card's

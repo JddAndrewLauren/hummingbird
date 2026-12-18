@@ -134,7 +134,7 @@ fn the_change_stream_carries_a_notice_to_an_open_page() {
     fs::write(page.path().join("index.html"), "<!doctype html>").unwrap();
     // A fixed high port: the Host rule needs the port before the bind.
     let port = 49_000 + (std::process::id() % 1000) as u16;
-    let site = Site { main_clone: built.main_clone.clone(), models: built.models.clone(), page: page.path().to_path_buf(), port };
+    let site = Site { main_clone: built.main_clone.clone(), models: built.models.clone(), page: page.path().to_path_buf(), port, template: built.project_template.clone() };
     thread::spawn(move || server::serve(site));
 
     let deadline = Instant::now() + WAIT;
