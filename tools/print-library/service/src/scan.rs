@@ -52,6 +52,19 @@
 //! project's own and each group's: the scan returns archived things, marked,
 //! so the page can show and restore them.
 //!
+//! **Ownership** (#930): a model belongs to the project whose
+//! `library.yaml` lists it, else to the project whose folder holds it
+//! (`crate::moves::owners`). So a model moved into another project is that
+//! project's model, counted and shown there and not in the project whose
+//! folder holds its files, and a loose model listed by a project is no
+//! longer loose. Its files never move. A listed stem that is not a plain
+//! relative path inside the synced folder (`crate::moves::safe_stem`) is
+//! ignored, and so is one whose folder or file, after resolving symlinks,
+//! lies outside that folder (as the file route checks), so nothing outside
+//! it is ever listed. If the file that
+//! lists a moved-in model stops parsing, it lists nothing, and the model
+//! shows again where its folder puts it.
+//!
 //! **changed** is the newest of the project's last commit in the main clone
 //! (`git log -1 -- projects/<id>`) and the newest modification time of its
 //! model files in the synced folder, in Unix seconds; `None` when neither
@@ -70,6 +83,7 @@ use serde::Serialize;
 
 use crate::groups::{self, Tree};
 use crate::models::is_model;
+use crate::moves;
 use crate::writeup::{self, FrontMatter};
 
 /// The folder of the main clone that holds the projects.
@@ -195,7 +209,8 @@ pub struct Counts {
 
 /// Scans every project and the loose model folders.
 pub fn library(main_clone: &Path, models: &Path) -> io::Result<Library> {
-    let projects = scan(main_clone, models)?;
+    let owners = moves::owners(main_clone);
+    let projects = scan_owned(main_clone, models, &owners)?;
     let owned: Vec<String> = projects.iter().map(|p| format!("{}/", p.path)).collect();
     let mut loose: BTreeMap<String, Vec<(String, std::path::PathBuf)>> = BTreeMap::new();
     walk(models, &mut |file, name| {
@@ -204,6 +219,9 @@ pub fn library(main_clone: &Path, models: &Path) -> io::Result<Library> {
         }
         let Some(rel) = relative(models, file) else { return };
         if owned.iter().any(|prefix| rel.starts_with(prefix.as_str())) {
+            return;
+        }
+        if rel.rsplit_once('.').is_some_and(|(stem, _)| owners.contains_key(stem)) {
             return;
         }
         let folder = rel.rsplit_once('/').map(|(f, _)| f.to_string()).unwrap_or_default();
@@ -240,6 +258,10 @@ pub fn notes(main_clone: &Path) -> Vec<Note> {
 /// Scans every project, sorted by id. A missing `projects/` folder is an
 /// empty notebook, not an error; an unreadable write-up is skipped.
 pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
+    scan_owned(main_clone, models, &moves::owners(main_clone))
+}
+
+fn scan_owned(main_clone: &Path, models: &Path, owners: &BTreeMap<String, String>) -> io::Result<Vec<Project>> {
     let root = main_clone.join(PROJECTS_DIR);
     let entries = match fs::read_dir(&root) {
         Ok(e) => e,
@@ -256,7 +278,7 @@ pub fn scan(main_clone: &Path, models: &Path) -> io::Result<Vec<Project>> {
 
     let mut out = Vec::new();
     for id in ids {
-        if let Some(project) = project(main_clone, models, &id)? {
+        if let Some(project) = project_owned(main_clone, models, &id, owners)? {
             out.push(project);
         }
     }
@@ -271,6 +293,10 @@ pub fn is_project_id(id: &str) -> bool {
 /// Scans one project; `None` when `id` names no project (see the module
 /// header). An unreadable `library.yaml` is an error, not a missing tree.
 pub fn project(main_clone: &Path, models: &Path, id: &str) -> io::Result<Option<Project>> {
+    project_owned(main_clone, models, id, &moves::owners(main_clone))
+}
+
+fn project_owned(main_clone: &Path, models: &Path, id: &str, owners: &BTreeMap<String, String>) -> io::Result<Option<Project>> {
     if !is_project_id(id) {
         return Ok(None);
     }
@@ -285,17 +311,42 @@ pub fn project(main_clone: &Path, models: &Path, id: &str) -> io::Result<Option<
 
         let mut files = Vec::new();
         let mut newest_model = None;
-        walk(&models.join(&path), &mut |file, name| {
-            if is_model(name) {
-                if let Some(rel) = relative(models, file) {
-                    files.push((rel, file.to_path_buf()));
-                }
-                newest_model = newest_model.max(mtime(file));
+        let mut take = |file: &Path, name: &str| {
+            if !is_model(name) {
+                return;
             }
-        });
+            let Some(rel) = relative(models, file) else { return };
+            let owner = rel.rsplit_once('.').and_then(|(stem, _)| owners.get(stem));
+            if owner.is_some_and(|o| *o != id) {
+                return;
+            }
+            files.push((rel, file.to_path_buf()));
+            newest_model = newest_model.max(mtime(file));
+        };
+        walk(&models.join(&path), &mut take);
+        // Models this project's file lists from another folder (#930).
+        // A folder or file reached through a symlink that resolves outside
+        // the synced folder is skipped, as the file route refuses it.
+        let root = fs::canonicalize(models).ok();
+        let inside = |p: &Path| root.as_ref().is_some_and(|r| fs::canonicalize(p).is_ok_and(|t| t.starts_with(r)));
+        for (stem, _) in owners.iter().filter(|(stem, o)| **o == id && moves::folder_project(stem).as_deref() != Some(id.as_str())) {
+            let Some((dir, base)) = stem.rsplit_once('/') else { continue };
+            if !inside(&models.join(dir)) {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(models.join(dir)) else { continue };
+            for entry in entries.filter_map(Result::ok) {
+                let Ok(name) = entry.file_name().into_string() else { continue };
+                if name.rsplit_once('.').is_some_and(|(s, _)| s == base) && entry.file_type().is_ok_and(|t| t.is_file()) && inside(&entry.path()) {
+                    take(&entry.path(), &name);
+                }
+            }
+        }
         let mut model_list = group(files);
         let stems = model_list.iter().map(|m| m.path.clone()).collect();
-        let (tree, placed) = groups::view(&groups::read(&folder)?, &stems);
+        let (mut tree, placed) = groups::view(&groups::read(&folder)?, &stems);
+        // A listed stem that could leave the synced folder is not reported, even as missing (#930 review).
+        tree.missing.retain(|m| moves::safe_stem(&m.path));
         for m in &mut model_list {
             if let Some(at) = placed.get(&m.path) {
                 (m.group, m.starred, m.archived) = (at.group.clone(), at.starred, at.archived);

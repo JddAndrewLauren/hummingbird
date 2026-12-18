@@ -327,3 +327,24 @@ fn the_ledger_lives_outside_the_notebook_and_survives_a_restart() {
     let r = handle(&again, "GET", "/api/commit", HOST, None);
     assert_eq!(json_of(&r)["files"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_move_records_every_library_yaml_it_writes() {
+    let lib = Lib::new();
+    let rev = |id: &str| lib.project(id)["tree"]["revision"].clone();
+    let body = json!({
+        "from": { "project": "cable-tidy", "revision": rev("cable-tidy") },
+        "model": "projects/cable-tidy/base-plate",
+        "to": { "project": "herb-planter", "revision": rev("herb-planter"), "group": "g4pl02" },
+    });
+    let r = lib.send("POST", "/api/move", body);
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    let mut on_disk: Vec<String> = git(lib.repo(), &["status", "--porcelain", "--untracked-files=all"]).lines().map(|l| l.trim_start()[2..].trim_start().to_string()).collect();
+    on_disk.sort();
+    assert!(!on_disk.is_empty());
+    let listed: Vec<String> = lib.files().into_iter().map(|(p, mine)| {
+        assert!(mine);
+        p
+    }).collect();
+    assert_eq!(listed, on_disk, "every file the move wrote is listed, and nothing else");
+}

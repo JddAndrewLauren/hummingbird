@@ -4,6 +4,8 @@
 // Since #932 starred projects come first, a Starred row under the order
 // chips links to every starred group and model, and archived projects are
 // left out unless the Archived chip shows them, dimmed.
+// Since #930 a loose model's card carries Move (`looseActsFor`), into a
+// project's group.
 // Pure: it draws what it is given, so the tests render it without a server.
 import { Box } from "lucide-react";
 import type { ReactNode } from "react";
@@ -36,11 +38,13 @@ export interface ShelfProps {
   onShowArchived?: () => void;
   /** A project card's star and archive buttons (#932). */
   actsFor?: (p: Project) => ReactNode;
+  /** A loose model's actions: Move into a project (#930). */
+  looseActsFor?: (m: Model) => ReactNode;
 }
 
 const nothing = () => {};
 
-export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, actsFor }: ShelfProps) {
+export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, actsFor, looseActsFor }: ShelfProps) {
   const shown = showArchived ? projects : projects.filter((p) => !p.tree.archived);
   return (
     <>
@@ -95,7 +99,7 @@ export function Shelf({ projects, order, onOrder, now, loose = [], projectHref =
           {loose.map((f) => (
             <div className="sect" key={f.path} data-loose={f.path}>
               <span className="hb-meta path">{f.path || "the folder's top level"}</span>
-              <ModelGrid models={f.models} hrefFor={modelHref} onOpen={onModel} />
+              <ModelGrid models={f.models} hrefFor={modelHref} onOpen={onModel} actsFor={looseActsFor} />
             </div>
           ))}
         </section>

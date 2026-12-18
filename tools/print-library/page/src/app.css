@@ -335,6 +335,12 @@ input.ed-field.tags-field { display: inline-block; width: auto; flex: 1; min-wid
 a.chip { text-decoration: none; }
 a.chip .hb-meta { color: var(--text-muted); }
 
+/* --- move (#930): where a carried card can land, and the picker --------- */
+.aside-head .iconbtn { flex: none; }
+.droppable { outline: 1px dashed var(--accent-quiet-border); outline-offset: -1px; }
+.droppable.dropon { outline: 2px solid var(--text-brand); outline-offset: -2px; background: var(--accent-quiet); }
+.move-card .now-in { padding: 0 var(--space-4); }
+
 /* --- the print queue (#933): docked on the right, the system's context panel */
 .screen.with-queue { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel-width); }
 .col { min-width: 0; display: flex; flex-direction: column; min-height: 100vh; }

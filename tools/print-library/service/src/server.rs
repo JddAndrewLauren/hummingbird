@@ -11,7 +11,7 @@
 //! - it refuses (403) any request that could write (anything but `GET`,
 //!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
-//! It writes each project's `library.yaml` (#929, #932), the notebook's
+//! It writes each project's `library.yaml` (#929, #930, #932), the notebook's
 //! `queue.yaml` (#933) and markdown in the main clone (#931): a write-up's
 //! fields, a write-up's or a note's whole text, and a new project's
 //! write-up. Every write obeys the safe-write rule (`crate::groups`,
@@ -52,6 +52,16 @@
 //!   read (nothing is written either way: the page reloads); 404 for a
 //!   project or group that is not there; 422 for a request that is wrong;
 //!   413 for a body over [`MAX_BODY`].
+//! - `POST /api/move` (#930) `{from: {project, revision}, group | model |
+//!   wanted, to: {project, revision?, group}}`: moves a group, a model or a
+//!   wanted model to a group
+//!   (or a project's top level, `group` null), in the same project or
+//!   another, by `crate::moves`'s rules; `to.revision` is needed only for
+//!   another project. A loose model names no `from`. A move that failed half
+//!   way and could not be undone answers 500 saying which file holds it. Answers `{"projects": [...], "ids": {old: new}}`: each
+//!   project written, scanned afresh, and each moved group's id (a new one
+//!   where the destination already used it). The statuses are the group
+//!   writes'.
 //! - The queue (#933): `GET /api/queue` answers `crate::queue::Queue`; each
 //!   write is a JSON body naming the queue's `revision`, answering
 //!   `{"queue": <the queue, read afresh>}`. The rules are `crate::queue`'s:
@@ -117,7 +127,7 @@ use serde_json::json;
 use crate::edit::{self, Field};
 use crate::files::{self, WriteError};
 use crate::new_project::{self, NewError};
-use crate::{groups, queue, scan};
+use crate::{groups, moves, queue, scan};
 use crate::watch::{self, Hub};
 
 /// The change stream's content type: an answer with it is a stream to hold
@@ -208,26 +218,24 @@ pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>
     if reads {
         return route(site, method, path, body);
     }
-    // A write: note what the file held before, and record a change (#934).
-    let touched = touched(method, path);
-    let before = touched.as_ref().map(|(rel, _)| fs::read(site.main_clone.join(rel)).ok());
+    // A write: note what its files held before, and record each change (#934).
+    let touched = touched(method, path, body);
+    let before: Vec<Option<Vec<u8>>> = touched.iter().map(|(rel, _)| fs::read(site.main_clone.join(rel)).ok()).collect();
     let reply = route(site, method, path, body);
     if !(200..300).contains(&reply.status) {
         return reply;
     }
-    let (rel, what, before) = match (touched, before) {
-        (Some((rel, what)), Some(before)) => (rel, what, before),
-        _ => {
-            // New names its folder only in its answer.
-            let made = serde_json::from_slice::<serde_json::Value>(&reply.body).ok();
-            let Some(dir) = made.as_ref().and_then(|v| v["path"].as_str()).filter(|_| method == "POST" && path == "/api/projects") else {
-                return reply;
-            };
+    let mut changes: Vec<(String, String, Option<Vec<u8>>)> = touched.into_iter().zip(before).map(|((rel, what), b)| (rel, what, b)).collect();
+    if method == "POST" && path == "/api/projects" {
+        // New names its folder only in its answer.
+        let made = serde_json::from_slice::<serde_json::Value>(&reply.body).ok();
+        if let Some(dir) = made.as_ref().and_then(|v| v["path"].as_str()) {
             let id = dir.rsplit('/').next().unwrap_or(dir);
-            (format!("{dir}/README.md"), format!("Started the project {id}"), None)
+            changes.push((format!("{dir}/README.md"), format!("Started the project {id}"), None));
         }
-    };
-    if let Ok(after) = fs::read(site.main_clone.join(&rel)) {
+    }
+    for (rel, what, before) in changes {
+        let Ok(after) = fs::read(site.main_clone.join(&rel)) else { continue };
         if before.as_deref() != Some(after.as_slice()) {
             if let Err(e) = crate::commit::record(&site.ledger, &site.main_clone, &rel, before.as_deref(), &after, &what) {
                 eprintln!("print-library: recording {rel} in the commit ledger: {e}");
@@ -237,30 +245,41 @@ pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>
     reply
 }
 
-/// The file a write route changes, repo-relative, and a few words on what
-/// the page did, for the commit's ledger (#934). New's file is known only
-/// from its answer.
-fn touched(method: &str, path: &str) -> Option<(String, String)> {
+/// The files a write route may change, repo-relative, each with a few
+/// words on what the page did, for the commit's ledger (#934). Only those
+/// whose bytes changed are recorded. New's file is known only from its
+/// answer.
+fn touched(method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
+    let tree = |id: &str| format!("{}/{id}/{}", scan::PROJECTS_DIR, groups::FILE);
+    let project = |enc: &str| percent_decode(enc).filter(|id| scan::is_project_id(id));
     if let Some(rel) = path.strip_prefix("/api/source/") {
-        let rel = percent_decode(rel)?;
-        return (method == "PUT").then(|| (rel.clone(), format!("Edited {rel}")));
+        return match percent_decode(rel) {
+            Some(rel) if method == "PUT" => vec![(rel.clone(), format!("Edited {rel}"))],
+            _ => Vec::new(),
+        };
     }
     if let Some(id) = path.strip_prefix("/api/writeup/") {
-        let id = percent_decode(id).filter(|id| scan::is_project_id(id))?;
-        return Some((format!("{}/{id}/README.md", scan::PROJECTS_DIR), format!("Edited the write-up of {id}")));
+        return project(id).map(|id| (format!("{}/{id}/README.md", scan::PROJECTS_DIR), format!("Edited the write-up of {id}"))).into_iter().collect();
     }
     if path == "/api/queue" || path.starts_with("/api/queue/") {
-        return Some((queue::FILE.to_string(), "Changed the print queue".to_string()));
+        return vec![(queue::FILE.to_string(), "Changed the print queue".to_string())];
     }
-    let rest = path.strip_prefix("/api/projects/")?;
+    if path == "/api/move" {
+        // A move writes the `library.yaml` it leaves and the one it reaches (#930).
+        let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+        let mut ids: Vec<&str> = [&v["from"]["project"], &v["to"]["project"]].into_iter().filter_map(|p| p.as_str()).filter(|id| scan::is_project_id(id)).collect();
+        ids.dedup();
+        return ids.into_iter().map(|id| (tree(id), format!("Moved things in {id}"))).collect();
+    }
+    let Some(rest) = path.strip_prefix("/api/projects/") else { return Vec::new() };
     let mut parts = rest.split('/');
-    let id = percent_decode(parts.next()?).filter(|id| scan::is_project_id(id))?;
-    let what = match parts.next()? {
-        "groups" | "wanted" => format!("Arranged the groups of {id}"),
-        "flags" => format!("Starred or archived in {id}"),
-        _ => return None,
+    let Some(id) = parts.next().and_then(project) else { return Vec::new() };
+    let what = match parts.next() {
+        Some("groups" | "wanted") => format!("Arranged the groups of {id}"),
+        Some("flags") => format!("Starred or archived in {id}"),
+        _ => return Vec::new(),
     };
-    Some((format!("{}/{id}/{}", scan::PROJECTS_DIR, groups::FILE), what))
+    vec![(tree(&id), what)]
 }
 
 /// `GET` and `POST /api/commit` (#934).
@@ -348,6 +367,12 @@ fn route(site: &Site, method: &str, path: &str, body: &[u8]) -> Reply {
             return Reply::text(405, "method not allowed: documents are read-only here");
         }
         return document(&site.main_clone, rel);
+    }
+    if path == "/api/move" {
+        if method != "POST" {
+            return Reply::text(405, "method not allowed");
+        }
+        return move_write(site, body);
     }
     if let Some(rest) = path.strip_prefix("/api/queue").filter(|r| r.is_empty() || r.starts_with('/')) {
         return queue_route(site, method, rest, body);
@@ -600,6 +625,44 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         }
         Ok(None) => Reply::text(404, "no such project"),
         Err(e) => Reply::text(500, &format!("scan failed: {e}")),
+    }
+}
+
+/// The move route (#930).
+fn move_write(site: &Site, body: &[u8]) -> Reply {
+    if body.len() > MAX_BODY {
+        return Reply::text(413, "the request body is too large");
+    }
+    let req: moves::MoveRequest = match serde_json::from_slice(body) {
+        Ok(r) => r,
+        Err(e) => return Reply::text(422, &format!("the request body is wrong: {e}")),
+    };
+    let moved = match moves::apply(&site.main_clone, &req) {
+        Ok(m) => m,
+        Err(moves::MoveError::NoProject(id)) => return Reply::text(404, &format!("no project `{id}` in the notebook")),
+        Err(moves::MoveError::Write(e)) => return Reply::text(write_status(&e), &e.to_string()),
+        // Half written and not undone: never an ordinary failure (#930 review).
+        Err(e @ moves::MoveError::Torn { .. }) => return Reply::text(500, &format!("not saved, and not undone: {e}")),
+    };
+    let mut projects = Vec::new();
+    for id in &moved.projects {
+        match scan::project(&site.main_clone, &site.models, id) {
+            Ok(Some(p)) => projects.push(p),
+            Ok(None) => return Reply::text(404, "no such project"),
+            Err(e) => return Reply::text(500, &format!("scan failed: {e}")),
+        }
+    }
+    let json = serde_json::json!({ "projects": projects, "ids": moved.ids });
+    Reply { status: 200, content_type: "application/json", body: json.to_string().into_bytes() }
+}
+
+/// The status a refused or failed group write answers.
+fn write_status(e: &groups::WriteError) -> u16 {
+    match e {
+        groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
+        groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) => 404,
+        groups::WriteError::Invalid(_) => 422,
+        groups::WriteError::Io(_) => 500,
     }
 }
 
