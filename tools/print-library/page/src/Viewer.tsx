@@ -1,6 +1,6 @@
 // The viewer sheet (#927): a model drawn in 3D over the page, to orbit and
-// zoom, its size in millimetres, its files (size and age) as download links
-// through the file route, and the project's sources beside it, those in the
+// zoom, its size in millimetres, "Add to queue" (#933), its files (size
+// and age) as download links through the file route, and the project's sources beside it, those in the
 // model's own folder first. Escape, the close button or a click on the
 // scrim closes it; the page beneath never moved. Since #932 `actions` (the
 // model's star and archive) sit beside its name.
@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ago, bytes, dims } from "./format";
 import { fileUrl, formatList, type Model, type Project } from "./library";
 import { mountViewer, type Size } from "./preview";
+import { QueueButton } from "./QueueButton";
 
 export interface ViewerProps {
   model: Model;
@@ -83,6 +84,7 @@ export function Viewer({ model, project, now, onClose, actions }: ViewerProps) {
               <span className="path">{model.folder}</span>
             </div>
           </div>
+          <QueueButton model={model} />
           <div className="sect">
             <span className="hb-meta">Files</span>
             <div className="kv">

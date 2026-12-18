@@ -2,7 +2,7 @@
    (src/design/tokens/, copied from client/web under a drift gate). The look
    follows tools/print-library-prototype: its front page, its project page,
    its viewer sheet, its search card and its reader sheet (#928); since #929
-   its outline, group cards and New. */
+   its outline, group cards and New; since #933 the print queue. */
 
 button { font: inherit; color: inherit; cursor: pointer; }
 .screen { min-height: 100vh; display: flex; flex-direction: column; }
@@ -307,3 +307,62 @@ select.pill.sel.st-none, select.pill.sel.st-shelved { background: transparent; }
 .starred-row { margin-top: calc(-1 * var(--space-3)); }
 a.chip { text-decoration: none; }
 a.chip .hb-meta { color: var(--text-muted); }
+
+/* --- the print queue (#933): docked on the right, the system's context panel */
+.screen.with-queue { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel-width); }
+.col { min-width: 0; display: flex; flex-direction: column; min-height: 100vh; }
+.qtoggle { width: auto; min-width: 36px; padding: 0 9px; gap: 6px; display: inline-flex; align-items: center; }
+.qtoggle b { font: var(--weight-bold) 12px/1 var(--font-mono); color: var(--text-brand); }
+.queue { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-6);
+  padding: var(--space-7) var(--space-6) var(--space-10); border-left: 1px solid var(--border-subtle); background: var(--surface-quiet); }
+.queue > * { flex: none; }  /* a card never shrinks below its rows to fit the panel */
+.queue-head { display: grid; gap: var(--space-2); }
+.queue-head h2 { font: var(--type-h2); letter-spacing: var(--tracking-heading); }
+.queue .notice { margin: 0; }
+.queue-empty { font: var(--type-body-sm); }
+.iconbtn[disabled] { color: var(--text-muted); cursor: not-allowed; background: transparent; }
+.q-group { overflow: hidden; }
+.q-group > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 10px 12px 10px 6px; }
+.q-group > header a, .q-group > header .path { flex: 1; min-width: 0; font: var(--type-h3); color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; }
+.q-group > header a:hover { color: var(--text-link); }
+.q-group > header .tally { flex-basis: 100%; padding-left: 36px; }
+.q-sub { display: flex; align-items: center; gap: 6px; padding: 8px 12px 6px; border-top: 1px solid var(--border-subtle); background: var(--surface-quiet);
+  color: var(--text-secondary); text-decoration: none; }
+a.q-sub:hover { color: var(--text-link); }
+.q-row { display: grid; grid-template-columns: 44px auto minmax(0, 1fr) auto; grid-template-areas: "t n n x" "t s s s" "t q . st"; gap: 4px 8px; align-items: center;
+  padding: 10px 8px 10px 12px; border-top: 1px solid var(--border-subtle); }
+.q-sub + .q-row { border-top: 0; }
+.q-thumb { grid-area: t; align-self: start; width: 44px; padding: 0; border: 0; background: none; border-radius: var(--radius-sm); overflow: hidden; }
+.q-thumb .thumb { border-radius: var(--radius-sm); }
+.q-thumb .thumb .none .hb-meta { display: none; }
+button.q-thumb:focus-visible { outline: none; box-shadow: var(--ring-focus); }
+.q-row .n { grid-area: n; font: var(--weight-semibold) var(--size-body-sm)/1.25 var(--font-sans); overflow-wrap: anywhere; }
+.q-row .sub { grid-area: s; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-row .qty { grid-area: q; display: inline-flex; align-items: center; gap: 2px; }
+.q-row .qty b { min-width: 18px; text-align: center; font: var(--type-body-strong); }
+.q-row .qty button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-sm);
+  background: var(--surface-card); color: var(--text-secondary); }
+.q-row .qty button:hover:not([disabled]) { border-color: var(--border-strong); color: var(--text-primary); }
+.q-row .qty button[disabled] { color: var(--text-muted); cursor: not-allowed; }
+.q-row button.pill { grid-area: st; border: 0; min-width: 76px; justify-content: center; }
+.q-row button.pill:active:not([disabled]) { transform: scale(var(--press-scale)); }
+.q-row .iconbtn { grid-area: x; justify-self: end; }
+.q-row.printed .n { color: var(--text-muted); text-decoration: line-through; }
+.q-row.missing .n { color: var(--text-muted); }
+.qs-queued { color: var(--text-secondary); background: var(--surface-card); box-shadow: inset 0 0 0 1px var(--border-default); }
+.qs-printing { color: var(--stage-progress); background: var(--stage-progress-bg); }
+.qs-printed { color: var(--stage-done); background: var(--stage-done-bg); }
+.queue footer { display: flex; gap: 8px; }
+
+/* The queue away from its panel: a model card's button, the cards' counts. */
+.model-card .open { display: block; color: inherit; text-decoration: none; }
+.model-card .open:focus-visible { outline: none; box-shadow: var(--ring-focus); }
+.model-card .q-slot { padding: 0 10px 10px; }
+.model-card .q-slot:empty { display: none; }
+.btn.queued { border-color: var(--accent-quiet-border); background: var(--accent-quiet); color: var(--text-brand); }
+.in-queue { display: inline-flex; align-items: center; gap: 6px; font: var(--weight-semibold) var(--size-body-sm)/1 var(--font-sans); color: var(--text-brand); }
+
+@media (max-width: 1100px) {
+  .screen.with-queue { grid-template-columns: 1fr; }
+  .queue { position: static; height: auto; border-left: 0; border-top: 1px solid var(--border-subtle); }
+}

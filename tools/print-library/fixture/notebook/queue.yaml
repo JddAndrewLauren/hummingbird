@@ -1,0 +1,13 @@
+# The invented fixture's print queue (#933): rows from two projects, one
+# printing, one printed, and one whose model file is gone (kept, shown as
+# missing). The herb planter's self-watering design still has three
+# printable models that are not queued, so its "Queue all" has work to do.
+version: 1
+rows:
+  - { model: projects/herb-planter/designs/self-watering/pot-110mm, qty: 1, state: printing }
+  - { model: projects/herb-planter/designs/self-watering/reservoir, qty: 1, state: queued }
+  - { model: projects/herb-planter/designs/self-watering/drip-tray-v2, qty: 2, state: queued }
+  - { model: projects/cable-tidy/clip-large, qty: 4, state: queued }
+  - { model: projects/cable-tidy/base-plate, qty: 1, state: queued }
+  - { model: projects/herb-planter/designs/plain/pot-plain, qty: 1, state: printed }
+  - { model: projects/herb-planter/designs/plain/saucer-plain, qty: 1, state: queued }

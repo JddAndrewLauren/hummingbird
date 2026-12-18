@@ -4,8 +4,9 @@
 // front page. Search (#928) sits on the right, where hummingbird puts it,
 // and its card hangs from the button. New (#929) sits beside it and adds a
 // group or a wanted model inside a project; on the front page it is not
-// offered yet.
-import { Feather, Moon, Search, Sun } from "lucide-react";
+// offered yet. The print queue's button (#933) opens and closes the panel;
+// closed, it shows how many are left to print.
+import { ChevronRight, Feather, Moon, Printer, Search, Sun } from "lucide-react";
 import { SEARCH_TRIGGER_ID } from "./SearchCard";
 import type { Theme } from "./theme";
 
@@ -22,9 +23,11 @@ export interface HeaderProps {
   onSearch: () => void;
   /** Opens New (#929); absent, the button is not shown. */
   onNew?: () => void;
+  /** The print queue's panel (#933): open or not, and what is left to print. */
+  queue?: { open: boolean; left: number; onToggle: () => void };
 }
 
-export function Header({ title, badge, homeHref, onHome, theme, onTheme, onSearch, onNew }: HeaderProps) {
+export function Header({ title, badge, homeHref, onHome, theme, onTheme, onSearch, onNew, queue }: HeaderProps) {
   const next = theme === "dark" ? "light" : "dark";
   return (
     <header className="hb-header">
@@ -45,6 +48,20 @@ export function Header({ title, badge, homeHref, onHome, theme, onTheme, onSearc
       <button type="button" className="iconbtn" id={SEARCH_TRIGGER_ID} onClick={onSearch} title="Search ( / )" aria-label="Search">
         <Search size={18} aria-hidden />
       </button>
+      {queue && (
+        <button
+          type="button"
+          className="iconbtn qtoggle"
+          data-queue-toggle
+          onClick={queue.onToggle}
+          aria-expanded={queue.open}
+          title={queue.open ? "Close the print queue" : `Print queue: ${queue.left} to print`}
+          aria-label={queue.open ? "Close the print queue" : `Open the print queue, ${queue.left} to print`}
+        >
+          {queue.open ? <ChevronRight size={18} aria-hidden /> : <Printer size={18} aria-hidden />}
+          {!queue.open && queue.left > 0 && <b data-left>{queue.left}</b>}
+        </button>
+      )}
       {onNew && (
         <button type="button" className="btn primary" id="new-trigger" onClick={onNew} title="New (c)" aria-keyshortcuts="c">
           <Feather size={17} aria-hidden />
