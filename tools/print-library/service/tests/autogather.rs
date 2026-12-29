@@ -2,10 +2,11 @@
 //! OS's real file events.
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use notify::event::{AccessKind, CreateKind, RemoveKind};
 use notify::{Event, EventKind};
@@ -123,6 +124,27 @@ fn a_removed_checkout_leaves_its_models_and_the_gather_running() {
     fs::write(b.config.main_clone.join("later.stl"), "later").unwrap();
     b.synced("later.stl", "later");
     b.synced(CLIP, "v1");
+}
+
+/// A slow unzip: the file grows for longer than the cap, then gets back a
+/// time older than any half copy would carry.
+#[test]
+fn a_half_written_file_is_not_gathered_until_it_is_whole() {
+    let b = Bench::new();
+    let _auto = b.started();
+    let target = b.config.models.join(CLIP);
+    let mut file = fs::File::create(b.a().join(CLIP)).unwrap();
+    let until = Instant::now() + CAP * 2;
+    let mut whole = String::new();
+    while Instant::now() < until {
+        file.write_all(b"facet\n").unwrap();
+        whole.push_str("facet\n");
+        assert!(!target.exists(), "a half-written file was gathered");
+        thread::sleep(Duration::from_millis(10));
+    }
+    file.set_modified(SystemTime::now() - Duration::from_secs(86_400)).unwrap();
+    drop(file);
+    b.synced(CLIP, &whole);
 }
 
 #[test]

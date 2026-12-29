@@ -129,7 +129,8 @@ Running it again straight after copies nothing.
 
 `serve`, and so the installed copy, gathers by itself: once at start, then
 about a second after a model file is made or changed in any checkout (at
-most five seconds while changes keep coming). An open page then redraws. The
+most five seconds while changes keep coming; a file still being written
+waits until it is whole). An open page then redraws. The
 rules above hold unchanged, so the command is only needed while the app is
 not running, or for its dry-run report. `demo` never gathers.
 
@@ -355,7 +356,9 @@ model file, and never deletes or renames anything.
 `Origin` is not its own page (`service/src/server.rs`). Besides commits
 (#934), it writes three kinds of file in the notebook: each project's `library.yaml` and the
 notebook's `queue.yaml` (both below), and markdown (write-ups and notes,
-as above); model files are never written, moved or deleted.
+as above). Its page and routes never write, move or delete a model file; the
+automatic gather (above) is the one writer of model files, in the synced
+folder only, and it never deletes.
 
 The routes:
 

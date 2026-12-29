@@ -35,7 +35,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::config::Config;
 use crate::models::is_model;
@@ -86,6 +86,9 @@ pub struct Report {
     pub checkouts: Vec<String>,
     /// Sorted by path.
     pub entries: Vec<Entry>,
+    /// Paths skipped because their newest copy may still be being written
+    /// ([`gather_settled`]); always empty for the command.
+    pub unsettled: Vec<String>,
 }
 
 impl Report {
@@ -212,6 +215,11 @@ fn folder_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
 
+/// A repo-relative path as the report writes it, `/`-separated.
+fn rel_name(rel: &Path) -> String {
+    rel.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
 /// One checkout's copy of one path.
 struct Found {
     checkout: usize,
@@ -282,6 +290,14 @@ fn read_full(f: &mut File, buf: &mut [u8]) -> io::Result<usize> {
 
 /// Builds the report, then, for [`Mode::Copy`], carries it out.
 pub fn gather(config: &Config, mode: Mode) -> Result<Report, GatherError> {
+    gather_settled(config, mode, Duration::ZERO)
+}
+
+/// [`gather`], skipping every path whose newest copy was modified less than
+/// `settle` ago. A file caught half written must not be copied: an unzip or
+/// a `cp -p` gives the finished file back its older time, and the half copy
+/// would then count as the newer one and be kept for good.
+pub fn gather_settled(config: &Config, mode: Mode, settle: Duration) -> Result<Report, GatherError> {
     let checkouts = checkouts(config)?;
 
     // Every repo-relative path, with each checkout's copy of it.
@@ -293,7 +309,11 @@ pub fn gather(config: &Config, mode: Mode) -> Result<Report, GatherError> {
         }
     }
 
+    // Read after the walk: a file written during it must not look like one
+    // with a time in the future.
+    let now = SystemTime::now();
     let mut entries = Vec::new();
+    let mut unsettled = Vec::new();
     let mut work = Vec::new();
     for (rel, found) in by_path {
         // Newest first; a tie goes to the earlier checkout.
@@ -304,6 +324,11 @@ pub fn gather(config: &Config, mode: Mode) -> Result<Report, GatherError> {
                 o => o,
             })
             .expect("a path is only recorded with a copy");
+        // A time in the future is no sign of a write going on now.
+        if now.duration_since(newest.modified).is_ok_and(|age| age < settle) {
+            unsettled.push(rel_name(&rel));
+            continue;
+        }
         let mut differed = false;
         for f in &found {
             if f.checkout != newest.checkout && !same_content(&f.file, &newest.file)? {
@@ -324,7 +349,7 @@ pub fn gather(config: &Config, mode: Mode) -> Result<Report, GatherError> {
         let mut sources: Vec<usize> = found.iter().map(|f| f.checkout).collect();
         sources.sort();
         entries.push(Entry {
-            path: rel.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join("/"),
+            path: rel_name(&rel),
             action,
             from: checkouts[newest.checkout].name.clone(),
             sources: sources.into_iter().map(|i| checkouts[i].name.clone()).collect(),
@@ -339,7 +364,7 @@ pub fn gather(config: &Config, mode: Mode) -> Result<Report, GatherError> {
         }
     }
 
-    Ok(Report { mode, checkouts: checkouts.into_iter().map(|c| c.name).collect(), entries })
+    Ok(Report { mode, checkouts: checkouts.into_iter().map(|c| c.name).collect(), entries, unsettled })
 }
 
 /// Copies `source` to a temporary file beside `target`, gives it `modified`,

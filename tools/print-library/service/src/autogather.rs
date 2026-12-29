@@ -2,7 +2,7 @@
 //! checkout is copied to the synced model folder by itself.
 //!
 //! It watches the main clone and the checkouts folder and runs the whole
-//! [`gather`] (its rules and guarantees unchanged) once at start, for
+//! gather (its rules and guarantees unchanged) once at start, for
 //! whatever was made while the app was off, and then once per run of
 //! changes. The copies land in the synced model folder, which
 //! `crate::watch` already watches, so an open page redraws with no wiring
@@ -10,9 +10,9 @@
 //! cannot set off another.
 //!
 //! **Why the wait is short.** A checkout is often removed minutes after its
-//! last export, and git never held its model files. A file caught half
-//! written is copied as it is and then replaced: the rest of the write is a
-//! newer change, which gathers again.
+//! last export, and git never held its model files. A file modified within the
+//! quiet window may be half written, so it is left for another gather one
+//! window later ([`gather_settled`] says why a half copy would be kept).
 //!
 //! **What counts** ([`wants_gather`]): a model file that exists, or a folder
 //! that exists (one renamed into place is reported without the files in it).
@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use notify::{RecursiveMode, Watcher};
 
 use crate::config::Config;
-use crate::gather::{gather, Action, Mode};
+use crate::gather::{gather_settled, Action, Mode};
 use crate::models::is_model;
 use crate::watch::{Coalescer, Roots};
 
@@ -82,7 +82,9 @@ pub fn start_with(config: Config, quiet: Duration, cap: Duration) -> notify::Res
     thread::spawn(move || {
         let mut run = Coalescer::new(quiet, cap);
         let mut failing: Option<Failing> = None;
-        attempt(&config, quiet, &mut failing);
+        if attempt(&config, quiet, &mut failing) {
+            run.note(Instant::now());
+        }
         loop {
             let retry = failing.as_ref().map(|f| f.retry_at);
             let next = match run.deadline().into_iter().chain(retry).min() {
@@ -97,8 +99,9 @@ pub fn start_with(config: Config, quiet: Duration, cap: Duration) -> notify::Res
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             let now = Instant::now();
-            if run.take(now) || failing.as_ref().is_some_and(|f| now >= f.retry_at) {
-                attempt(&config, quiet, &mut failing);
+            let due = run.take(now) || failing.as_ref().is_some_and(|f| now >= f.retry_at);
+            if due && attempt(&config, quiet, &mut failing) {
+                run.note(Instant::now());
             }
         }
     });
@@ -112,9 +115,10 @@ struct Failing {
     retry_at: Instant,
 }
 
-/// One gather, logged when it copied something or newly failed.
-fn attempt(config: &Config, first_wait: Duration, failing: &mut Option<Failing>) {
-    match gather(config, Mode::Copy) {
+/// One gather, logged when it copied something or newly failed. Returns
+/// whether it left out a file that may still be being written.
+fn attempt(config: &Config, quiet: Duration, failing: &mut Option<Failing>) -> bool {
+    match gather_settled(config, Mode::Copy, quiet) {
         Ok(report) => {
             for e in &report.entries {
                 match e.action {
@@ -126,14 +130,16 @@ fn attempt(config: &Config, first_wait: Duration, failing: &mut Option<Failing>)
             if failing.take().is_some() {
                 println!("print-library: the automatic gather works again");
             }
+            !report.unsettled.is_empty()
         }
         Err(e) => {
             let message = e.to_string();
             if failing.as_ref().is_none_or(|f| f.message != message) {
                 eprintln!("print-library: the automatic gather failed and will be tried again: {message}");
             }
-            let wait = failing.as_ref().map_or(first_wait, |f| (f.wait * 2).min(RETRY_CAP));
+            let wait = failing.as_ref().map_or(quiet, |f| (f.wait * 2).min(RETRY_CAP));
             *failing = Some(Failing { message, wait, retry_at: Instant::now() + wait });
+            false
         }
     }
 }

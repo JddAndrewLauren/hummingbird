@@ -176,3 +176,9 @@ export function findModel(library: Library, path: string): Found | null {
 export function formatList(model: Model): string {
   return model.formats.map((f) => f.ext.toUpperCase()).join(" · ");
 }
+
+/** Which version of its STL a model's preview shows: a re-export keeps the path and changes this. */
+export function previewRev(model: Model): string {
+  const file = model.formats.find((f) => f.path === model.preview);
+  return file ? `${file.modified}-${file.size}` : "";
+}
