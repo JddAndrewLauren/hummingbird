@@ -203,9 +203,9 @@ describe("the list", () => {
   it("shows met needs ticked, inherited ones by where they are set, and an unknown kind unchangeable", () => {
     const p = nested();
     const tree = buildTree(p);
-    const writes = { add: async () => {}, change: async () => {}, remove: async () => {} };
+    const writes = { add: async () => {}, addSupply: async () => {}, change: async () => {}, remove: async () => {} };
     const html = renderToStaticMarkup(
-      <NeedsList needs={[need("done one", { done: true }), need("ASA, black", { kind: "supply" })]} inherited={holding(tree, p.models[0]).slice(1)} revision="r1" writes={writes} />,
+      <NeedsList needs={[need("done one", { done: true }), need("ASA, black", { kind: "later" })]} inherited={holding(tree, p.models[0]).slice(1)} revision="r1" writes={writes} />,
     );
     expect(html).toMatch(/data-need="n-done one"><input[^>]*checked=""/);
     expect(html).toMatch(/data-need="n-ASA, black"><input[^>]*disabled=""/);

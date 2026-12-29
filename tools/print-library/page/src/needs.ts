@@ -4,6 +4,8 @@
 // read this file. The needs themselves live in each project's `library.yaml`
 // (on the project, a group or a model's entry; `../../service/src/needs.rs`).
 //
+// - **A need for a supply** (#954) has the supply's state: `supplies.ts`
+//   fills in its `done` and `text` before anything here reads it.
 // - **Unmet** is `done` being false, whatever the kind: a kind this page
 //   does not know still holds, and is shown by its text.
 // - **A model is held** by its own unmet needs, those of every group above
@@ -28,7 +30,7 @@ export interface Held {
   where: { kind: "project" | "group" | "model"; id: string; name: string };
 }
 
-/** Whether this page may change it: it knows only the free-form kind. */
+/** Whether it is reworded and ticked itself: only the free-form kind is. */
 export const isEditableNeed = (n: Need): boolean => n.kind === "other";
 
 /** What a need is called: its text, or its kind when a file gives none. */

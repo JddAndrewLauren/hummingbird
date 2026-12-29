@@ -6,21 +6,28 @@
 // In the list each need has a checkbox (met needs stay, ticked), its text
 // (click to reword) and remove; under it, one box adds a need, beside the
 // "Needs measurements" preset. A need of a kind this page does not know is
-// shown and not changed. Below come the unmet needs inherited from above,
+// shown and not changed. A need for a supply (#954) shows the supply, whose
+// name, step and drying are changed right there for everything waiting on it
+// (`SupplyControls`); "A supply" offers those still being waited for, or a
+// new one. Below come the unmet needs inherited from above,
 // each naming where it is set. Each write names the `library.yaml` revision
 // its edit began on; the page (or the viewer) says why one was refused.
-import { Hourglass, Plus, X } from "lucide-react";
-import { useState } from "react";
-import type { NeedPatch } from "./api";
+import { Hourglass, Package, Plus, X } from "lucide-react";
+import { useContext, useState } from "react";
+import type { NeedPatch, SupplyChoice } from "./api";
 import { Editable } from "./Editable";
 import { count } from "./format";
 import type { Need } from "./library";
 import { heldKey, isEditableNeed, needText, PRESET, type Held, type QueueWarning } from "./needs";
+import { stepOf, SuppliesContext, supplyName } from "./supplies";
+import { SupplyControls } from "./SupplyControls";
 
 /** The writes on one project's, group's or model's needs; each rejects
  * when it is refused. */
 export interface NeedWrites {
   add: (text: string, revision: string) => Promise<void>;
+  /** Adds a need for a supply (#954), a new one made against `suppliesRevision`. */
+  addSupply: (choice: SupplyChoice, revision: string, suppliesRevision: string) => Promise<void>;
   change: (id: string, patch: NeedPatch, revision: string) => Promise<void>;
   remove: (id: string, revision: string) => Promise<void>;
 }
@@ -39,6 +46,8 @@ const nothing = () => {};
 export function NeedsList({ needs, inherited = [], revision, writes }: NeedsListProps) {
   const [draft, setDraft] = useState("");
   const [adding, setAdding] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const supplies = useContext(SuppliesContext);
   if (!writes && needs.length + inherited.length === 0) return null;
   const add = (text: string, typed: boolean) => {
     if (!writes || adding || !text.trim()) return;
@@ -49,12 +58,34 @@ export function NeedsList({ needs, inherited = [], revision, writes }: NeedsList
       .catch(nothing)
       .finally(() => setAdding(false));
   };
+  const removal = (n: Need) =>
+    writes && (
+      <button type="button" className="iconbtn sm" title="Remove this need" aria-label={`Remove the need: ${needText(n)}`} onClick={() => writes.remove(n.id, revision).catch(nothing)}>
+        <X size={14} aria-hidden />
+      </button>
+    );
   return (
     <section className="needs" aria-label="Needs" data-needs>
       <span className="hb-meta">Needs</span>
       {needs.length > 0 && (
         <ul>
           {needs.map((n) => {
+            if (n.kind === "supply") {
+              return (
+                <li key={n.id} className={n.done ? "met" : undefined} data-need={n.id}>
+                  <Package size={16} aria-hidden />
+                  {n.item ? (
+                    <SupplyControls supply={n.item} readOnly={!writes} />
+                  ) : (
+                    <span className="need-text">
+                      {needText(n)}
+                      {!supplies?.file.error && <span className="muted"> — supplies.yaml has no {n.supply ? `“${n.supply}”` : "supply for this need"}</span>}
+                    </span>
+                  )}
+                  {removal(n)}
+                </li>
+              );
+            }
             const edit = isEditableNeed(n) ? writes : undefined;
             return (
               <li key={n.id} className={n.done ? "met" : undefined} data-need={n.id}>
@@ -71,11 +102,7 @@ export function NeedsList({ needs, inherited = [], revision, writes }: NeedsList
                 ) : (
                   <span className="need-text">{needText(n)}</span>
                 )}
-                {edit && (
-                  <button type="button" className="iconbtn sm" title="Remove this need" aria-label={`Remove the need: ${needText(n)}`} onClick={() => edit.remove(n.id, revision).catch(nothing)}>
-                    <X size={14} aria-hidden />
-                  </button>
-                )}
+                {edit && removal(n)}
               </li>
             );
           })}
@@ -110,7 +137,19 @@ export function NeedsList({ needs, inherited = [], revision, writes }: NeedsList
             <Plus size={14} aria-hidden />
             {PRESET}
           </button>
+          {supplies?.change && (
+            <button type="button" className={`chip${picking ? " on" : ""}`} aria-expanded={picking} data-pick-supply onClick={() => setPicking(!picking)}>
+              <Package size={14} aria-hidden />A supply
+            </button>
+          )}
         </form>
+      )}
+      {writes && supplies?.change && picking && (
+        <SupplyPicker
+          has={needs.flatMap((n) => (n.kind === "supply" && n.supply ? [n.supply] : []))}
+          onPick={(choice) => writes.addSupply(choice, revision, supplies.file.revision).then(() => setPicking(false))}
+          onClose={() => setPicking(false)}
+        />
       )}
       {inherited.length > 0 && (
         <div className="needs-above" data-inherited>
@@ -119,6 +158,60 @@ export function NeedsList({ needs, inherited = [], revision, writes }: NeedsList
         </div>
       )}
     </section>
+  );
+}
+
+/** What a new need waits on (#954): a supply already waited for, one click
+ * each, or a new one by name. `has` are those already waited on here. */
+function SupplyPicker({ has, onPick, onClose }: { has: readonly string[]; onPick: (choice: SupplyChoice) => Promise<void>; onClose: () => void }) {
+  const waiting = (useContext(SuppliesContext)?.waiting ?? []).filter((w) => !has.includes(w.supply.id));
+  const [name, setName] = useState("");
+  const [drying, setDrying] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const pick = (choice: SupplyChoice) => {
+    if (busy) return;
+    setBusy(true);
+    // Picking closes this; only a refusal leaves it open to try again.
+    onPick(choice).catch(() => setBusy(false));
+  };
+  return (
+    <form
+      className="supply-picker"
+      aria-label="Wait on a supply"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        onClose();
+      }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) pick({ name: name.trim(), needs_drying: drying });
+      }}
+    >
+      {waiting.length > 0 && (
+        <div className="supply-offers">
+          <span className="hb-meta">Already waited for</span>
+          {waiting.map(({ supply: s }) => (
+            <button key={s.id} type="button" className="chip" disabled={busy} data-offer={s.id} onClick={() => pick({ id: s.id })}>
+              <Plus size={14} aria-hidden />
+              {supplyName(s)} · {stepOf(s)}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="need-add">
+        <label className="field">
+          <input autoFocus aria-label="Name a new supply" placeholder="Name a new supply" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="supply-drying">
+          <input type="checkbox" checked={drying} onChange={(e) => setDrying(e.target.checked)} />
+          Needs drying
+        </label>
+        <button type="submit" className="btn" disabled={busy || !name.trim()}>
+          Add supply
+        </button>
+      </div>
+    </form>
   );
 }
 

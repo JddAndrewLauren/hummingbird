@@ -8,6 +8,8 @@
 // project's group.
 // Since #953 the Ready to print chip keeps only the projects `needs.ts`
 // calls ready, and leaves the loose folders out.
+// Since #954 the supplies still being waited for are listed above the grid
+// (`SuppliesList`), and a refused write is said at the top (`notice`).
 // Pure: it draws what it is given, so the tests render it without a server.
 import { Box, Printer } from "lucide-react";
 import type { ReactNode } from "react";
@@ -20,6 +22,8 @@ import { ModelGrid } from "./ModelCard";
 import { isReady } from "./needs";
 import { ORDERS, sortProjects, type Order } from "./order";
 import { ProjectCard } from "./ProjectCard";
+import type { Place } from "./supplies";
+import { SuppliesList } from "./SupplyControls";
 
 export interface ShelfProps {
   projects: readonly Project[];
@@ -46,15 +50,25 @@ export interface ShelfProps {
   actsFor?: (p: Project) => ReactNode;
   /** A loose model's actions: Move into a project (#930). */
   looseActsFor?: (m: Model) => ReactNode;
+  /** Where something waiting on a supply is, and opening it (#954). */
+  placeHref?: (p: Place) => string;
+  onPlace?: (p: Place) => void;
+  /** A write's outcome worth saying. */
+  notice?: string | null;
 }
 
 const nothing = () => {};
 
-export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, ready = false, onReady = nothing, actsFor, looseActsFor }: ShelfProps) {
+export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, ready = false, onReady = nothing, actsFor, looseActsFor, placeHref = () => "#", onPlace = nothing, notice = null }: ShelfProps) {
   const printable = projects.filter(isReady);
   const shown = ready ? printable : showArchived ? projects : projects.filter((p) => !p.tree.archived);
   return (
     <>
+      {notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
+      )}
       <div className="order-bar" role="group" aria-label="Order">
         <span className="hb-meta">Order</span>
         {ORDERS.map((o) => (
@@ -92,6 +106,7 @@ export function Shelf({ projects, order, onOrder, now, loose = [], projectHref =
           ))}
         </div>
       )}
+      <SuppliesList placeHref={placeHref} onPlace={onPlace} />
       {projects.length === 0 ? (
         <p className="empty">The notebook has no projects: no folder under projects/ holds a README.md.</p>
       ) : shown.length === 0 && ready ? (

@@ -45,20 +45,27 @@
 //
 // Needs (#953) are written through `treeWrite`, which runs a project's
 // `library.yaml` writes one at a time (`own-writes.ts`). Queuing something
-// with unmet needs adds it and then says what they are (`needs.ts`). The
-// front page's Ready to print filter lives in the URL (`?ready=1`).
+// with unmet needs adds it and then says what they are (`needs.ts`), for as
+// long as they are unmet. The front page's Ready to print filter lives in
+// the URL (`?ready=1`).
+//
+// Supplies (#954) come with the scan, and `library` here is always the scan
+// joined with them (`joinSupplies`), so one change to a supply redraws every
+// need, card, filter and warning at once. Their writes go through the same
+// one-at-a-time rule, and one that makes a supply with its need runs in both
+// files' turns.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Acts, MoveActs } from "./Acts";
 import { CommitControl } from "./CommitControl";
-import { addNeed, changeNeed, createGroup, createWanted, moveThing, removeNeed, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type Written } from "./api";
+import { addNeed, addSupplyNeed, changeNeed, changeSupply, createGroup, createWanted, moveThing, removeNeed, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type SuppliesWritten, type Written } from "./api";
 import { starredThings, type StarredThing } from "./flags";
 import { count } from "./format";
 import { Header } from "./Header";
 import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
 import { NeedsList, QueueWarningNote, type NeedWrites } from "./NeedsList";
-import { inheritedByModel, queueWarning, type QueueWarning } from "./needs";
-import { OwnWrites } from "./own-writes";
+import { inheritedByModel, queueWarning } from "./needs";
+import { OwnWrites, SUPPLIES } from "./own-writes";
 import { looseThing, modelThing, type Thing } from "./move";
 import { MoveCard } from "./MoveCard";
 import { createRefresher, fetchScanText, watchChanges } from "./live";
@@ -71,6 +78,7 @@ import { QueuePanel } from "./QueuePanel";
 import { addToQueue, changeRow, clearPrinted, fetchQueue, fetchQueueText, leftToPrint, QueueContext, removeRow, type Queue, type QueueApi } from "./queue";
 import { parseReady, parseRoute, readyHref, routeHref, type Route } from "./route";
 import { Shelf } from "./Shelf";
+import { joinSupplies, SuppliesContext, waitedFor, type Place, type SuppliesApi } from "./supplies";
 import { applyTheme, initialTheme, type Theme } from "./theme";
 import { buildTree, nodeFor, pathTo, type Tree } from "./tree";
 import { Viewer } from "./Viewer";
@@ -104,7 +112,9 @@ function docDepth(): number {
 }
 
 export function App() {
-  const [library, setLibrary] = useState<Library | null>(null);
+  /** As the service answered it; everything drawn reads `library`. */
+  const [scanned, setLibrary] = useState<Library | null>(null);
+  const library = useMemo(() => scanned && joinSupplies(scanned), [scanned]);
   const [error, setError] = useState<string | null>(null);
   const [order, setOrder] = useState<Order>(orderFromUrl);
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -121,13 +131,19 @@ export function App() {
   const [queueOpen, setQueueOpen] = useState(initialQueueOpen);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
-  const [warning, setWarning] = useState<QueueWarning | null>(null);
+  /** The models last added to the queue, while any of them is held (#953). */
+  const [warned, setWarned] = useState<string[] | null>(null);
+  const warning = useMemo(() => library && warned && queueWarning(library.projects, warned), [library, warned]);
+  useEffect(() => {
+    if (warned && library && !warning) setWarned(null);
+  }, [warned, library, warning]);
   const [ready, setReady] = useState(() => parseReady(location.search));
   const own = useRef(new OwnWrites());
 
   /** Draws the library as just read from disk. */
   const draw = useCallback((read: Library) => {
     for (const p of read.projects) own.current.saw(p.id, p.tree.revision);
+    if (read.supplies) own.current.saw(SUPPLIES, read.supplies.revision);
     setLibrary(read);
   }, []);
   // One refresher for the change notices (#935) and the page's own writes
@@ -278,11 +294,12 @@ export function App() {
   const project: Project | null = (library && route.project && library.projects.find((p) => p.id === route.project)) || null;
 
   /** Runs a write; swaps the answer in, or reloads after a refusal. */
-  const write = async <T extends Written | Moved>(run: () => Promise<T>): Promise<T> => {
+  const write = async <T extends Written | Moved | SuppliesWritten>(run: () => Promise<T>): Promise<T> => {
     try {
       const done = await run();
-      const fresh = "projects" in done ? done.projects : [done.project];
-      setLibrary((lib) => lib && { ...lib, projects: lib.projects.map((p) => fresh.find((f) => f.id === p.id) ?? p) });
+      const fresh = "projects" in done ? done.projects : "project" in done ? [done.project] : [];
+      const supplies = "supplies" in done ? done.supplies : undefined;
+      setLibrary((lib) => lib && { ...lib, supplies: supplies ?? lib.supplies, projects: lib.projects.map((p) => fresh.find((f) => f.id === p.id) ?? p) });
       setNotice(null);
       return done;
     } catch (e) {
@@ -304,9 +321,35 @@ export function App() {
     (p: Project) =>
     (target: FlagTarget): NeedWrites => ({
       add: (text, base) => treeWrite(p, base, (rev) => addNeed(p, target, text, rev)),
+      addSupply: (choice, base, suppliesBase) =>
+        treeWrite(p, base, (rev) =>
+          "id" in choice
+            ? addSupplyNeed(p, target, choice, rev, suppliesBase)
+            : own.current.run(SUPPLIES, suppliesBase, (from) => addSupplyNeed(p, target, choice, rev, from), (done) => done.supplies_revision ?? suppliesBase),
+        ),
       change: (id, patch, base) => treeWrite(p, base, (rev) => changeNeed(p, target, id, patch, rev)),
       remove: (id, base) => treeWrite(p, base, (rev) => removeNeed(p, target, id, rev)),
     });
+  const suppliesApi: SuppliesApi | null = useMemo(
+    () =>
+      library?.supplies
+        ? {
+            file: library.supplies,
+            waiting: waitedFor(library),
+            change: library.supplies.error
+              ? undefined
+              : async (id, patch, base) => {
+                  await own.current.run(SUPPLIES, base, (rev) => write(() => changeSupply(id, patch, rev)), (done) => done.revision);
+                },
+          }
+        : null,
+    [library],
+  );
+  const placeRoute = (p: Place): Route => ({ project: p.project.id, group: p.group, model: p.model?.path ?? null });
+  const openPlace = (p: Place) => {
+    go({ ...placeRoute(p), model: null });
+    if (p.model) go(placeRoute(p));
+  };
   const add = async (r: NewRequest) => {
     if (!project) return;
     await write(() => (r.what === "group" ? createGroup(project, { name: r.name, kind: r.kind, parent: r.parent }) : createWanted(project, { name: r.name, source: r.source, group: r.group })));
@@ -377,9 +420,9 @@ export function App() {
   const quiet = (p: Promise<void>): Promise<void> => p.catch(() => {});
   /** Adds, whatever the models need, then says what is unmet (#953). */
   const queueAdd = async (models: string[], base: string) => {
-    setWarning(null);
+    setWarned(null);
     await queueWrite(() => addToQueue(base, models));
-    setWarning(library && queueWarning(library.projects, models));
+    setWarned(models);
   };
   const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, revision: queue.revision, add: queueAdd } : null;
   const trees = useMemo(() => {
@@ -437,6 +480,7 @@ export function App() {
 
   return (
     <QueueContext.Provider value={queueApi}>
+    <SuppliesContext.Provider value={suppliesApi}>
     <div className={`screen${queueOpen ? " with-queue" : ""}`}>
       <div className="col">
       <Header
@@ -511,6 +555,9 @@ export function App() {
             onReady={toggleReady}
             actsFor={(p) => (p.tree.error ? null : actsFor(p))}
             looseActsFor={(m) => <MoveActs what="model" onMove={() => setMoving(looseThing(m))} />}
+            placeHref={(p) => href(placeRoute(p))}
+            onPlace={openPlace}
+            notice={notice}
           />
         )}
       </main>
@@ -568,12 +615,13 @@ export function App() {
           }
         />
       )}
-      {warning && <QueueWarningNote warning={warning} onClose={() => setWarning(null)} />}
+      {warning && <QueueWarningNote warning={warning} onClose={() => setWarned(null)} />}
       {moving && library && <MoveCard library={library} thing={moving} onPick={(place) => void move(moving, place.project.id, place.group)} onClose={() => setMoving(null)} />}
       {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} changes={changes} onWritten={reload} />}
       {creating && <NewProjectCard onCreate={create} onClose={() => setCreating(false)} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>
+    </SuppliesContext.Provider>
     </QueueContext.Provider>
   );
 }
