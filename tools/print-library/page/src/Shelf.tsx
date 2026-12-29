@@ -6,8 +6,10 @@
 // left out unless the Archived chip shows them, dimmed.
 // Since #930 a loose model's card carries Move (`looseActsFor`), into a
 // project's group.
+// Since #953 the Ready to print chip keeps only the projects `needs.ts`
+// calls ready, and leaves the loose folders out.
 // Pure: it draws what it is given, so the tests render it without a server.
-import { Box } from "lucide-react";
+import { Box, Printer } from "lucide-react";
 import type { ReactNode } from "react";
 import { ArchivedChip } from "./Acts";
 import { archivedProjects, type StarredThing } from "./flags";
@@ -15,6 +17,7 @@ import { KindIcon } from "./kinds";
 import type { LooseFolder, Model, Project } from "./library";
 import { isKind, type Kind } from "./tree";
 import { ModelGrid } from "./ModelCard";
+import { isReady } from "./needs";
 import { ORDERS, sortProjects, type Order } from "./order";
 import { ProjectCard } from "./ProjectCard";
 
@@ -36,6 +39,9 @@ export interface ShelfProps {
   /** Whether archived projects are shown, and switching it (#932). */
   showArchived?: boolean;
   onShowArchived?: () => void;
+  /** Whether only what is ready to print is shown, and switching it (#953). */
+  ready?: boolean;
+  onReady?: () => void;
   /** A project card's star and archive buttons (#932). */
   actsFor?: (p: Project) => ReactNode;
   /** A loose model's actions: Move into a project (#930). */
@@ -44,8 +50,9 @@ export interface ShelfProps {
 
 const nothing = () => {};
 
-export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, actsFor, looseActsFor }: ShelfProps) {
-  const shown = showArchived ? projects : projects.filter((p) => !p.tree.archived);
+export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, ready = false, onReady = nothing, actsFor, looseActsFor }: ShelfProps) {
+  const printable = projects.filter(isReady);
+  const shown = ready ? printable : showArchived ? projects : projects.filter((p) => !p.tree.archived);
   return (
     <>
       <div className="order-bar" role="group" aria-label="Order">
@@ -56,6 +63,10 @@ export function Shelf({ projects, order, onOrder, now, loose = [], projectHref =
           </button>
         ))}
         <span className="spacer" />
+        <button type="button" className={`chip${ready ? " on" : ""}`} aria-pressed={ready} data-ready-chip onClick={onReady} title={ready ? "Show every project" : "Show only projects with something printable that is waiting on nothing"}>
+          <Printer size={14} aria-hidden />
+          Ready to print · {printable.length}
+        </button>
         <ArchivedChip count={archivedProjects(projects)} on={showArchived} onToggle={onShowArchived} />
       </div>
       {starred.length > 0 && (
@@ -83,6 +94,8 @@ export function Shelf({ projects, order, onOrder, now, loose = [], projectHref =
       )}
       {projects.length === 0 ? (
         <p className="empty">The notebook has no projects: no folder under projects/ holds a README.md.</p>
+      ) : shown.length === 0 && ready ? (
+        <p className="empty">Nothing is ready to print. The Ready to print chip shows every project again.</p>
       ) : shown.length === 0 ? (
         <p className="empty">Every project is archived. The Archived chip shows them.</p>
       ) : (
@@ -92,7 +105,7 @@ export function Shelf({ projects, order, onOrder, now, loose = [], projectHref =
           ))}
         </div>
       )}
-      {loose.length > 0 && (
+      {loose.length > 0 && !ready && (
         <section className="loose">
           <h2>Loose model folders</h2>
           <p className="empty">Model files in the synced model folder that sit under no project.</p>

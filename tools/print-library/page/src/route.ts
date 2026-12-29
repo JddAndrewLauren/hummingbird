@@ -3,7 +3,8 @@
 // project, `&group=<id>` one of its groups (#929), `&model=<path>` opens a
 // model's viewer over whatever is beneath it (a project, or the front page
 // for a loose model), `&doc=<path>` opens a document in the reader over the
-// same (#928), and `?order=` stays the front page's order (#926).
+// same (#928), `?order=` stays the front page's order (#926), and
+// `?ready=1` keeps its Ready to print filter on (#953).
 
 export interface Route {
   project: string | null;
@@ -18,6 +19,19 @@ export function parseRoute(search: string): Route {
   const q = new URLSearchParams(search);
   const group = q.get("group");
   return { project: q.get("project") || null, ...(group ? { group } : {}), model: q.get("model") || null, doc: q.get("doc") || null };
+}
+
+/** Whether the front page shows only what is ready to print (#953). */
+export function parseReady(search: string): boolean {
+  return new URLSearchParams(search).get("ready") === "1";
+}
+
+/** The URL of `current` with the Ready to print filter on or off. */
+export function readyHref(current: string, ready: boolean): string {
+  const url = new URL(current);
+  if (ready) url.searchParams.set("ready", "1");
+  else url.searchParams.delete("ready");
+  return url.pathname + url.search;
 }
 
 /** The URL for `route`, keeping every other parameter of `current`. */

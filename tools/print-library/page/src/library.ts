@@ -7,12 +7,23 @@
 // #929 each project carries its `library.yaml` (`ProjectTree`), which
 // `api.ts` writes. Since #932 the project, each group and each model carry
 // `starred` and `archived` (`Flags`); the scan returns archived things,
-// marked, and `flags.ts` decides what hiding them means.
+// marked, and `flags.ts` decides what hiding them means. Since #953 all
+// three carry their own needs, and `needs.ts` decides what those hold up.
 
 /** Star and archive (#932). Absent reads as `false`. */
 export interface Flags {
   starred?: boolean;
   archived?: boolean;
+}
+
+/** One thing a project, a group or a model is waiting for (#953). */
+export interface Need {
+  /** Unique where the need sits, not across the file. */
+  id: string;
+  /** `other` is free-form; any other kind is shown, never changed. */
+  kind: string;
+  text: string;
+  done: boolean;
 }
 
 export interface Counts {
@@ -46,6 +57,8 @@ export interface Model extends Flags {
   preview: string | null;
   /** The group its `library.yaml` entry places it in; `null` is the top level (#929). */
   group: string | null;
+  /** Its own needs, met ones included (#953). Absent reads as none. */
+  needs?: Need[];
 }
 
 /** One group in a project's `library.yaml` (#929). Its `archived` is its
@@ -62,6 +75,8 @@ export interface Group extends Flags {
   state: "current" | "superseded" | null;
   /** Parts only, optional: the write-up's status vocabulary. */
   status: string | null;
+  /** Its own needs (#953). Absent reads as none. */
+  needs?: Need[];
 }
 
 /** A model with no file yet. */
@@ -87,6 +102,8 @@ export interface ProjectTree extends Flags {
   revision: string;
   /** Why the file cannot be read; while set, writes are refused. */
   error: string | null;
+  /** The project's own needs (#953). Absent reads as none. */
+  needs?: Need[];
   /** In display order. */
   groups: Group[];
   wanted: Wanted[];

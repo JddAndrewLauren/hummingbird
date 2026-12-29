@@ -15,6 +15,9 @@
 // card carried onto a row of the outline or another group's card lands
 // there (`drag.ts`).
 //
+// Under either head sits what it needs (#953, `NeedsList`): its own needs,
+// edited in place, and for a group the unmet ones it inherits.
+//
 // Either head carries "Queue all N" (#933) when the level has printable
 // models below it that are not queued.
 // Pure: it draws what it is given, so the tests render it without a server;
@@ -44,11 +47,13 @@ import { GroupCard } from "./GroupCard";
 import { KindIcon, StatePill } from "./kinds";
 import type { Missing, Model, Project, Wanted } from "./library";
 import { ModelGrid } from "./ModelCard";
+import { NeedsList, type NeedWrites } from "./NeedsList";
+import { inherited, needsBelow, ownNeeds } from "./needs";
 import { canMove, groupThing, modelThing, wantedThing, type Thing } from "./move";
 import { QueueAll } from "./QueueButton";
 import { Outline } from "./Outline";
 import { StatusPill } from "./ProjectCard";
-import { buildTree, KIND_WORDS, KINDS, nodeFor, PART_STATUSES, pathTo, type Node } from "./tree";
+import { buildTree, KIND_WORDS, KINDS, nodeFor, PART_STATUSES, pathTo, type Node, type Tree } from "./tree";
 import { parseTags, tagsText, type WriteupEdit } from "./writes";
 
 /** The write-up's status vocabulary, in the order the choice offers it: the
@@ -75,6 +80,9 @@ export interface ProjectPageProps {
   onRead?: () => void;
   /** Stars or archives the project, a group or a model (#932); absent, no actions are drawn. */
   onFlag?: (target: FlagTarget, flags: { starred?: boolean; archived?: boolean }) => void;
+  /** The writes on the needs of the project itself (`{}`) or a group
+   * (#953); absent, needs are read-only. */
+  needWrites?: (target: FlagTarget) => NeedWrites;
   /** Whether archived things are shown, and switching it (#932). */
   showArchived?: boolean;
   onShowArchived?: () => void;
@@ -99,7 +107,7 @@ function actsOf(onFlag: ProjectPageProps["onFlag"], what: string, target: FlagTa
 const nothing = () => {};
 const plain = (e: React.MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
 
-export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, onEditWriteup, notice = null, readHref, onRead, onFlag, showArchived = false, onShowArchived = nothing, onMove, onPickMove }: ProjectPageProps) {
+export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, group = null, groupHref = (id) => (id ? `?project=${encodeURIComponent(p.id)}&group=${encodeURIComponent(id)}` : `?project=${encodeURIComponent(p.id)}`), onGroup = nothing, onEdit, onEditWriteup, notice = null, readHref, onRead, onFlag, needWrites, showArchived = false, onShowArchived = nothing, onMove, onPickMove }: ProjectPageProps) {
   const tree = useMemo(() => buildTree(p, showArchived), [p, showArchived]);
   const node = nodeFor(tree, group);
   const crumbs = pathTo(node);
@@ -194,7 +202,8 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
           ) : (
             <WriteupHead project={p} readHref={readHref} onRead={onRead} acts={actsOf(onFlag, "project", {}, p.tree)} extra={<QueueAll tree={tree} node={node} />} onEdit={onEditWriteup} />
           )}
-          <Level node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} onFlag={onFlag} project={p} drag={drag} onPickMove={pickMove} />
+          <NeedsList key={node.id ?? ""} needs={node.needs} inherited={inherited(node)} revision={p.tree.revision} writes={needWrites?.(node.id === null ? {} : { group: node.id })} />
+          <Level tree={tree} node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} onFlag={onFlag} project={p} drag={drag} onPickMove={pickMove} />
         </div>
       </div>
     </div>
@@ -362,6 +371,7 @@ function GroupHead({ node, revision, onEdit, acts, extra }: { node: Node; revisi
 }
 
 interface LevelProps {
+  tree: Tree;
   node: Node;
   hrefOf: (n: Node) => string;
   onOpen: (n: Node) => void;
@@ -374,7 +384,7 @@ interface LevelProps {
 }
 
 /** The open level's contents: child groups by kind, then its own files. */
-function Level({ node, hrefOf, onOpen, modelHref, onModel, onFlag, project, drag, onPickMove }: LevelProps) {
+function Level({ tree, node, hrefOf, onOpen, modelHref, onModel, onFlag, project, drag, onPickMove }: LevelProps) {
   const drawn = node.files.filter((m) => m.preview).length;
   const extra = node.wanted.length + node.missing.length;
   const fileWords = [
@@ -396,7 +406,7 @@ function Level({ node, hrefOf, onOpen, modelHref, onModel, onFlag, project, drag
             </span>
             <div className="group-grid">
               {cs.map((c) => (
-                <GroupCard key={c.id} node={c} href={hrefOf(c)} onOpen={onOpen} drag={drag} thing={groupThing(project, c)} acts={actsOf(onFlag, "group", { group: c.id! }, c, onPickMove && (() => onPickMove(groupThing(project, c))))} />
+                <GroupCard key={c.id} node={c} href={hrefOf(c)} onOpen={onOpen} drag={drag} thing={groupThing(project, c)} held={needsBelow(c, tree)} acts={actsOf(onFlag, "group", { group: c.id! }, c, onPickMove && (() => onPickMove(groupThing(project, c))))} />
               ))}
             </div>
           </section>
@@ -416,6 +426,7 @@ function Level({ node, hrefOf, onOpen, modelHref, onModel, onFlag, project, drag
                   onOpen={onModel}
                   drag={drag}
                   thingOf={(m) => modelThing(project, m)}
+                  heldOf={(m) => ownNeeds(tree, m)}
                   actsFor={(m) => actsOf(onFlag, "model", { model: m.path }, m, onPickMove && (() => onPickMove(modelThing(project, m))))}
                 />
               )}

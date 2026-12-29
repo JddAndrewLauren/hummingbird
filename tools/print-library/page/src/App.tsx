@@ -42,15 +42,23 @@
 // afresh, and an open reader reads its document again. The queue is
 // refetched on the same notice, so a hand edit of `queue.yaml` shows up
 // too, and each queue write names the revision drawn when it was clicked.
-import { useCallback, useEffect, useMemo, useState } from "react";
+//
+// Needs (#953) are written through `treeWrite`, which runs a project's
+// `library.yaml` writes one at a time (`own-writes.ts`). Queuing something
+// with unmet needs adds it and then says what they are (`needs.ts`). The
+// front page's Ready to print filter lives in the URL (`?ready=1`).
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Acts, MoveActs } from "./Acts";
 import { CommitControl } from "./CommitControl";
-import { createGroup, createWanted, moveThing, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type Written } from "./api";
+import { addNeed, changeNeed, createGroup, createWanted, moveThing, removeNeed, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type Written } from "./api";
 import { starredThings, type StarredThing } from "./flags";
 import { count } from "./format";
 import { Header } from "./Header";
 import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
+import { NeedsList, QueueWarningNote, type NeedWrites } from "./NeedsList";
+import { inheritedByModel, queueWarning, type QueueWarning } from "./needs";
+import { OwnWrites } from "./own-writes";
 import { looseThing, modelThing, type Thing } from "./move";
 import { MoveCard } from "./MoveCard";
 import { createRefresher, fetchScanText, watchChanges } from "./live";
@@ -61,7 +69,7 @@ import { isOrder, type Order } from "./order";
 import { ProjectPage } from "./ProjectPage";
 import { QueuePanel } from "./QueuePanel";
 import { addToQueue, changeRow, clearPrinted, fetchQueue, fetchQueueText, leftToPrint, QueueContext, removeRow, type Queue, type QueueApi } from "./queue";
-import { parseRoute, routeHref, type Route } from "./route";
+import { parseReady, parseRoute, readyHref, routeHref, type Route } from "./route";
 import { Shelf } from "./Shelf";
 import { applyTheme, initialTheme, type Theme } from "./theme";
 import { buildTree, nodeFor, pathTo, type Tree } from "./tree";
@@ -113,7 +121,15 @@ export function App() {
   const [queueOpen, setQueueOpen] = useState(initialQueueOpen);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
+  const [warning, setWarning] = useState<QueueWarning | null>(null);
+  const [ready, setReady] = useState(() => parseReady(location.search));
+  const own = useRef(new OwnWrites());
 
+  /** Draws the library as just read from disk. */
+  const draw = useCallback((read: Library) => {
+    for (const p of read.projects) own.current.saw(p.id, p.tree.revision);
+    setLibrary(read);
+  }, []);
   // One refresher for the change notices (#935) and the page's own writes
   // (#931): it reads the scan, and redraws only when it changed.
   const refresh = useMemo(
@@ -121,7 +137,7 @@ export function App() {
       createRefresher(
         fetchScanText,
         (text) => {
-          setLibrary(JSON.parse(text) as Library);
+          draw(JSON.parse(text) as Library);
           setError(null);
         },
         (e) => setError(e.message),
@@ -145,7 +161,10 @@ export function App() {
   }, [refresh]);
   useEffect(() => applyTheme(theme, false), [theme]);
   useEffect(() => {
-    const pop = () => setRoute(parseRoute(location.search));
+    const pop = () => {
+      setRoute(parseRoute(location.search));
+      setReady(parseReady(location.search));
+    };
     addEventListener("popstate", pop);
     return () => removeEventListener("popstate", pop);
   }, []);
@@ -179,7 +198,7 @@ export function App() {
   );
   const home = useCallback(() => go({ project: null, model: null }), [go]);
   const openGroup = useCallback((group: string | null) => go({ project: route.project, group, model: null }), [go, route.project]);
-  useEffect(() => setNotice(null), [route.project, route.group]);
+  useEffect(() => setNotice(null), [route.project, route.group, route.model]);
   const closeModel = useCallback(() => {
     if (history.state === PUSHED) history.back();
     else {
@@ -246,6 +265,10 @@ export function App() {
     url.searchParams.set("order", o);
     history.replaceState(history.state, "", url);
   };
+  const toggleReady = () => {
+    setReady(!ready);
+    history.replaceState(history.state, "", readyHref(location.href, !ready));
+  };
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
     applyTheme(next, true);
@@ -265,13 +288,25 @@ export function App() {
     } catch (e) {
       const stale = e instanceof WriteRefused && e.stale;
       setNotice(stale ? `Not saved — ${(e as Error).message}. Reloaded what is on disk.` : `Not saved — ${(e as Error).message}.`);
-      if (stale) fetchLibrary().then(setLibrary, () => {});
+      if (stale) fetchLibrary().then(draw, () => {});
       throw e;
     }
   };
   const editGroup = async (id: string, patch: GroupPatch, revision?: string) => {
-    if (project) await write(() => updateGroup(project, id, patch, revision));
+    if (project) await treeWrite(project, revision ?? project.tree.revision, (rev) => updateGroup(project, id, patch, rev));
   };
+  /** Runs a write to one project's `library.yaml` after the page's own
+   * earlier ones, so a save and the click that caused it both land (#953). */
+  const treeWrite = async (p: Project, base: string, run: (revision: string) => Promise<Written>) => {
+    await own.current.run(p.id, base, (rev) => write(() => run(rev)), (done) => done.project.tree.revision);
+  };
+  const needWrites =
+    (p: Project) =>
+    (target: FlagTarget): NeedWrites => ({
+      add: (text, base) => treeWrite(p, base, (rev) => addNeed(p, target, text, rev)),
+      change: (id, patch, base) => treeWrite(p, base, (rev) => changeNeed(p, target, id, patch, rev)),
+      remove: (id, base) => treeWrite(p, base, (rev) => removeNeed(p, target, id, rev)),
+    });
   const add = async (r: NewRequest) => {
     if (!project) return;
     await write(() => (r.what === "group" ? createGroup(project, { name: r.name, kind: r.kind, parent: r.parent }) : createWanted(project, { name: r.name, source: r.source, group: r.group })));
@@ -340,7 +375,13 @@ export function App() {
     }
   };
   const quiet = (p: Promise<void>): Promise<void> => p.catch(() => {});
-  const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, revision: queue.revision, add: (models, base) => queueWrite(() => addToQueue(base, models)) } : null;
+  /** Adds, whatever the models need, then says what is unmet (#953). */
+  const queueAdd = async (models: string[], base: string) => {
+    setWarning(null);
+    await queueWrite(() => addToQueue(base, models));
+    setWarning(library && queueWarning(library.projects, models));
+  };
+  const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, revision: queue.revision, add: queueAdd } : null;
   const trees = useMemo(() => {
     const cache = new WeakMap<Project, Tree>();
     return (p: Project) => {
@@ -446,6 +487,7 @@ export function App() {
             onFlag={project.tree.error ? undefined : (target, flags) => void flag(project, target, flags)}
             showArchived={showArchived}
             onShowArchived={() => setShowArchived((v) => !v)}
+            needWrites={project.tree.error ? undefined : needWrites(project)}
             onMove={(thing, dest) => void move(thing, project.id, dest)}
             onPickMove={setMoving}
           />
@@ -465,6 +507,8 @@ export function App() {
             onStarred={openStarred}
             showArchived={showArchived}
             onShowArchived={() => setShowArchived((v) => !v)}
+            ready={ready}
+            onReady={toggleReady}
             actsFor={(p) => (p.tree.error ? null : actsFor(p))}
             looseActsFor={(m) => <MoveActs what="model" onMove={() => setMoving(looseThing(m))} />}
           />
@@ -494,6 +538,18 @@ export function App() {
           project={found.project}
           now={Date.now()}
           onClose={closeModel}
+          notice={notice}
+          needs={
+            found.project && (
+              <NeedsList
+                key={found.model.path}
+                needs={found.model.needs ?? []}
+                inherited={inheritedByModel(trees(found.project), found.model)}
+                revision={found.project.tree.revision}
+                writes={found.project.tree.error ? undefined : needWrites(found.project)({ model: found.model.path })}
+              />
+            )
+          }
           actions={
             found.project ? (
               found.project.tree.error ? undefined : (
@@ -512,6 +568,7 @@ export function App() {
           }
         />
       )}
+      {warning && <QueueWarningNote warning={warning} onClose={() => setWarning(null)} />}
       {moving && library && <MoveCard library={library} thing={moving} onPick={(place) => void move(moving, place.project.id, place.group)} onClose={() => setMoving(null)} />}
       {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} changes={changes} onWritten={reload} />}
       {creating && <NewProjectCard onCreate={create} onClose={() => setCreating(false)} />}
