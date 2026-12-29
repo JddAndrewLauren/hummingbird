@@ -7,6 +7,8 @@
 //! changes only the free-form kind, [`OTHER`]. A need of any other kind is
 //! kept with every key it has, listed by the scan, and refused as a target
 //! here: a tool that does not know what a kind means must not change it.
+//! A need is held as the mapping it was read as ([`Need`]), so one that a
+//! write did not touch goes back key for key; a null reads as absent.
 //!
 //! **A need is named by where it sits and its id** ([`Target`]), so two
 //! needs in different places may share an id. That is why a move
@@ -15,19 +17,21 @@
 //!
 //! A model with no entry gets one (at the top level) when a need is added
 //! to it, and an entry carrying only needs is kept; an entry left with
-//! nothing is dropped, as for flags. A loose model has no `library.yaml`,
+//! nothing is dropped, as for flags, unless it is what places the model in
+//! this project. A loose model has no `library.yaml`,
 //! and a wanted or missing model no file, so none of them takes a need.
 //!
 //! Nothing here decides what a need holds up, or which projects are ready
 //! to print: the page does, in one place (`page/src/needs.ts`).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_yaml_ng::Value;
+use serde_yaml_ng::{Mapping, Value};
 
-use crate::groups::{self, LibraryFile, Target, WriteError};
+use crate::groups::{self, LibraryFile, Target, WriteError, Wrote};
 
 /// The free-form kind: text and a checkbox.
 pub const OTHER: &str = "other";
@@ -35,23 +39,63 @@ pub const OTHER: &str = "other";
 /// The longest text a need takes, in characters.
 const MAX_TEXT: usize = 300;
 
-/// One need, as `library.yaml` holds it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Need {
-    pub id: String,
-    #[serde(default = "other")]
-    pub kind: String,
-    #[serde(default)]
-    pub text: String,
-    #[serde(default)]
-    pub done: bool,
-    /// Keys this version does not know, kept as they were.
-    #[serde(flatten)]
-    pub extra: BTreeMap<String, Value>,
+/// One need, as `library.yaml` holds it: the mapping itself, so what this
+/// version does not know, and what a hand edit left out or null, is written
+/// back as it was. Reading checks it has an `id` and that the keys known
+/// here hold what they should.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct Need(Mapping);
+
+impl<'de> Deserialize<'de> for Need {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[allow(dead_code)] // Read only to check the types.
+        struct Known {
+            id: String,
+            kind: Option<String>,
+            text: Option<String>,
+            done: Option<bool>,
+        }
+        let map = Mapping::deserialize(d)?;
+        Known::deserialize(Value::Mapping(map.clone())).map_err(D::Error::custom)?;
+        Ok(Need(map))
+    }
 }
 
-fn other() -> String {
-    OTHER.to_string()
+impl Need {
+    fn new(id: &str, text: String) -> Self {
+        let mut need = Need(Mapping::new());
+        need.set("id", id.into());
+        need.set("kind", OTHER.into());
+        need.set("text", text.into());
+        need.set("done", false.into());
+        need
+    }
+
+    fn set(&mut self, key: &str, value: Value) {
+        self.0.insert(key.into(), value);
+    }
+
+    fn str(&self, key: &str) -> Option<&str> {
+        self.0.get(key).and_then(Value::as_str)
+    }
+
+    pub fn id(&self) -> &str {
+        self.str("id").unwrap_or_default()
+    }
+
+    pub fn kind(&self) -> &str {
+        self.str("kind").unwrap_or(OTHER)
+    }
+
+    pub fn text(&self) -> &str {
+        self.str("text").unwrap_or_default()
+    }
+
+    pub fn done(&self) -> bool {
+        self.0.get("done").and_then(Value::as_bool).unwrap_or(false)
+    }
 }
 
 /// One need, as the scan reports it.
@@ -65,7 +109,7 @@ pub struct NeedView {
 
 /// The scan's view of a list of needs, in the file's order.
 pub fn view(needs: &[Need]) -> Vec<NeedView> {
-    needs.iter().map(|n| NeedView { id: n.id.clone(), kind: n.kind.clone(), text: n.text.clone(), done: n.done }).collect()
+    needs.iter().map(|n| NeedView { id: n.id().into(), kind: n.kind().into(), text: n.text().into(), done: n.done() }).collect()
 }
 
 /// Reads a list, a bare `needs:` left by a hand edit being an empty one.
@@ -82,17 +126,17 @@ pub struct NeedPatch {
 
 /// Adds a free-form need at the end of `target`'s list and returns its id.
 /// `stems` are the project's models that have files: only those take one.
-pub fn add(project_dir: &Path, base: &str, target: &Target, text: &str, stems: &HashSet<String>) -> Result<String, WriteError> {
+pub fn add(project_dir: &Path, base: &str, target: &Target, text: &str, stems: &HashSet<String>) -> Result<Wrote<String>, WriteError> {
     groups::edit(project_dir, base, |file| {
         let text = clean_text(text)?;
         let id = groups::new_id(file, 'n');
-        needs_of(file, target, stems)?.push(Need { id: id.clone(), kind: other(), text, done: false, extra: BTreeMap::new() });
+        needs_of(file, target, stems)?.push(Need::new(&id, text));
         Ok(id)
     })
 }
 
 /// Rewords, ticks or unticks one need in place.
-pub fn update(project_dir: &Path, base: &str, target: &Target, id: &str, patch: NeedPatch, stems: &HashSet<String>) -> Result<(), WriteError> {
+pub fn update(project_dir: &Path, base: &str, target: &Target, id: &str, patch: NeedPatch, stems: &HashSet<String>) -> Result<Wrote<()>, WriteError> {
     if patch.text.is_none() && patch.done.is_none() {
         return Err(WriteError::Invalid("name `text` or `done`".into()));
     }
@@ -100,23 +144,23 @@ pub fn update(project_dir: &Path, base: &str, target: &Target, id: &str, patch: 
         let needs = needs_of(file, target, stems)?;
         let i = position(needs, id)?;
         if let Some(text) = &patch.text {
-            needs[i].text = clean_text(text)?;
+            needs[i].set("text", clean_text(text)?.into());
         }
         if let Some(done) = patch.done {
-            needs[i].done = done;
+            needs[i].set("done", done.into());
         }
         Ok(())
     })
 }
 
 /// Removes one need.
-pub fn remove(project_dir: &Path, base: &str, target: &Target, id: &str, stems: &HashSet<String>) -> Result<(), WriteError> {
+pub fn remove(project_dir: &Path, base: &str, target: &Target, id: &str, stems: &HashSet<String>) -> Result<Wrote<()>, WriteError> {
     groups::edit(project_dir, base, |file| {
         let needs = needs_of(file, target, stems)?;
         let i = position(needs, id)?;
         needs.remove(i);
         if let Target::Model(path) = target {
-            groups::drop_bare_entry(file, path);
+            groups::drop_bare_entry(project_dir, file, path);
         }
         Ok(())
     })
@@ -132,9 +176,9 @@ fn needs_of<'a>(file: &'a mut LibraryFile, target: &Target, stems: &HashSet<Stri
 
 /// Where `id` is in `needs`, refusing a kind this version does not know.
 fn position(needs: &[Need], id: &str) -> Result<usize, WriteError> {
-    let i = needs.iter().position(|n| n.id == id).ok_or_else(|| WriteError::NoNeed(id.to_string()))?;
-    if needs[i].kind != OTHER {
-        return Err(WriteError::Invalid(format!("a need of kind `{}` cannot be changed by this version", needs[i].kind)));
+    let i = needs.iter().position(|n| n.id() == id).ok_or_else(|| WriteError::NoNeed(id.to_string()))?;
+    if needs[i].kind() != OTHER {
+        return Err(WriteError::Invalid(format!("a need of kind `{}` cannot be changed by this version", needs[i].kind())));
     }
     Ok(i)
 }

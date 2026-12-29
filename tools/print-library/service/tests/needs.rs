@@ -40,6 +40,25 @@ impl Lib {
         groups::parse(&fs::read_to_string(self.file(project)).unwrap()).unwrap()
     }
 
+    /// The file as plain YAML, every key as written.
+    fn raw(&self, project: &str) -> serde_yaml_ng::Value {
+        serde_yaml_ng::from_str(&fs::read_to_string(self.file(project)).unwrap()).unwrap()
+    }
+
+    /// Sends a move out of `from` to `to`'s top level.
+    fn move_model(&self, model: &str, from: Option<&str>, to: &str) {
+        let mut body = json!({ "model": model, "to": { "project": to, "revision": self.revision(to), "group": null } });
+        if let Some(from) = from {
+            body["from"] = json!({ "project": from, "revision": self.revision(from) });
+        }
+        let (status, json) = self.send("POST", "/api/move", &body);
+        assert_eq!(status, 200, "{json}");
+    }
+
+    fn has(&self, project: &str, model: &str) -> bool {
+        self.project(project)["models"].as_array().unwrap().iter().any(|m| m["path"] == model)
+    }
+
     fn project(&self, id: &str) -> Value {
         let r = handle(&self.site.clone(), "GET", "/api/projects", HOST, None);
         assert_eq!(r.status, 200);
@@ -129,7 +148,7 @@ fn an_entry_carrying_only_needs_is_kept_and_one_left_with_nothing_is_dropped() {
     }
     let file = lib.yaml("cable-tidy");
     assert_eq!(file.models.len(), 1);
-    assert_eq!(file.models[0].needs[0].text, "Needs measurements");
+    assert_eq!(lib.raw("cable-tidy")["models"][0]["needs"][0]["text"].as_str(), Some("Needs measurements"));
     assert_eq!(lib.need("DELETE", "cable-tidy", &id, json!({ "model": CLIP })).0, 200);
     assert!(lib.yaml("cable-tidy").models.is_empty());
 }
@@ -188,12 +207,96 @@ fn a_need_of_an_unknown_kind_is_listed_kept_whole_and_never_changed() {
     assert_eq!(lib.need("PATCH", "cable-tidy", "n1", json!({ "done": true })).0, 422);
     assert_eq!(lib.need("DELETE", "cable-tidy", "n1", json!({})).0, 422);
     // A write beside it keeps every key it has.
-    let before = groups::parse(yaml).unwrap().needs[0].clone();
+    let before = lib.raw("cable-tidy")["needs"][0].clone();
     assert_eq!(lib.need("PATCH", "cable-tidy", "n2", json!({ "done": true })).0, 200);
-    let after = lib.yaml("cable-tidy");
-    assert_eq!(after.needs[0], before);
-    assert!(before.extra.contains_key("later") && before.extra.contains_key("supply"));
-    assert!(after.needs[1].done);
+    let after = lib.raw("cable-tidy");
+    assert_eq!(after["needs"][0], before);
+    assert_eq!(after["needs"][1]["done"].as_bool(), Some(true));
+}
+
+#[test]
+fn a_write_answers_the_revision_it_wrote_whoever_saves_the_file_next() {
+    for _ in 0..10 {
+        let lib = Lib::new();
+        let file = lib.file("cable-tidy");
+        fs::write(&file, "version: 1\n").unwrap();
+        let revision = lib.revision("cable-tidy");
+        // Someone saves over the write as soon as it lands, most often before
+        // the service has read the project back for its answer.
+        let outside = std::thread::spawn({
+            let file = file.clone();
+            move || loop {
+                let now = fs::read(&file).unwrap();
+                if now != b"version: 1\n" {
+                    fs::write(&file, "version: 1\nstarred: true\n").unwrap();
+                    return groups::revision(&now);
+                }
+            }
+        });
+        let (status, json) = lib.send("POST", "/api/projects/cable-tidy/needs", &json!({ "revision": revision, "text": "x" }));
+        assert_eq!(status, 201, "{json}");
+        assert_eq!(json["revision"], outside.join().unwrap());
+    }
+}
+
+#[test]
+fn a_null_in_a_need_reads_as_absent() {
+    let lib = Lib::new();
+    fs::write(lib.file("cable-tidy"), "version: 1\nneeds:\n  - {id: n1, kind: null, text: null, done: null}\n  - {id: n2, kind: supply, text: null}\n").unwrap();
+    let p = lib.project("cable-tidy");
+    assert_eq!(p["tree"]["error"], Value::Null);
+    assert_eq!(
+        p["tree"]["needs"],
+        json!([{ "id": "n1", "kind": "other", "text": "", "done": false }, { "id": "n2", "kind": "supply", "text": "", "done": false }])
+    );
+    // And it can be put right from the page.
+    assert_eq!(lib.need("PATCH", "cable-tidy", "n1", json!({ "text": "Measure", "done": true })).0, 200);
+    assert_eq!(lib.project("cable-tidy")["tree"]["needs"][0], json!({ "id": "n1", "kind": "other", "text": "Measure", "done": true }));
+}
+
+#[test]
+fn a_need_a_write_did_not_touch_goes_back_as_it_was() {
+    let lib = Lib::new();
+    let yaml = "version: 1\nneeds:\n  - {id: n1, kind: supply, supply: s9}\n  - {kind: test, id: n2, text: null, done: null, model: a/b}\n  - {id: n3, text: By hand}\n  - {id: n4, text: Ticked}\n";
+    fs::write(lib.file("cable-tidy"), yaml).unwrap();
+    let was = lib.raw("cable-tidy");
+    assert_eq!(lib.need("PATCH", "cable-tidy", "n4", json!({ "done": true })).0, 200);
+    assert_eq!(lib.need("POST", "cable-tidy", "", json!({ "model": CLIP, "text": "Elsewhere" })).0, 201);
+    let now = lib.raw("cable-tidy");
+    for i in 0..3 {
+        assert_eq!(now["needs"][i], was["needs"][i]);
+    }
+}
+
+#[test]
+fn a_bare_entry_that_is_what_places_the_model_here_is_kept() {
+    const CUBE: &str = "misc/calibration/cube-20mm";
+    // Moved here from another project, and from a loose folder.
+    for (model, from) in [(CLIP, Some("cable-tidy")), (CUBE, None)] {
+        let lib = Lib::new();
+        lib.move_model(model, from, HERB);
+        let (_, json) = lib.need("POST", HERB, "", json!({ "model": model, "text": "Needs measurements" }));
+        let id = json["id"].as_str().unwrap().to_string();
+        assert_eq!(lib.need("DELETE", HERB, &id, json!({ "model": model })).0, 200);
+        assert!(lib.has(HERB, model), "{model}: its last need removed");
+        for starred in [true, false] {
+            let body = json!({ "revision": lib.revision(HERB), "model": model, "starred": starred });
+            assert_eq!(lib.send("PATCH", "/api/projects/herb-planter/flags", &body).0, 200);
+        }
+        assert!(lib.has(HERB, model), "{model}: unstarred");
+    }
+}
+
+#[test]
+fn a_bare_entry_is_kept_while_another_project_lists_the_model_too() {
+    let lib = Lib::new();
+    let (_, json) = lib.need("POST", "cable-tidy", "", json!({ "model": CLIP, "text": "x" }));
+    let id = json["id"].as_str().unwrap().to_string();
+    // Only by hand: both files list it, and the folder's project wins.
+    fs::write(lib.file("phone-stand"), format!("version: 1\nmodels:\n  - {{path: {CLIP}}}\n")).unwrap();
+    assert!(lib.has("cable-tidy", CLIP));
+    assert_eq!(lib.need("DELETE", "cable-tidy", &id, json!({ "model": CLIP })).0, 200);
+    assert!(lib.has("cable-tidy", CLIP));
 }
 
 #[test]

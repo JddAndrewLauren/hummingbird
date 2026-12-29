@@ -615,47 +615,52 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         Ok(None) => Err(Reply::text(404, "no such project")),
         Err(e) => Err(Reply::text(500, &format!("scan failed: {e}"))),
     };
-    let made = match route {
-        "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(Some)),
-        "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(Some)),
+    // What a write made (a new thing's id, if any) and the revision it left.
+    let made = |w: groups::Wrote<String>| (Some(w.made), w.revision);
+    let plain = |w: groups::Wrote<()>| (None, w.revision);
+    let wrote = match route {
+        "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(made)),
+        "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(made)),
         "flags" => targeted::<groups::Flags>(body).and_then(|(rev, target, flags)| {
             let stems = stems()?;
-            Ok(groups::set_flags(&dir, &rev, &target, flags, &stems).map(|()| None))
+            Ok(groups::set_flags(&dir, &rev, &target, flags, &stems).map(plain))
         }),
         "need" => targeted::<NewNeed>(body).and_then(|(rev, target, new)| {
             let stems = stems()?;
-            Ok(needs::add(&dir, &rev, &target, &new.text, &stems).map(Some))
+            Ok(needs::add(&dir, &rev, &target, &new.text, &stems).map(made))
         }),
         "need patch" | "need removal" => {
             let Some(need) = percent_decode(parts[2]) else { return Reply::text(404, "no such need") };
             if route == "need patch" {
                 targeted::<needs::NeedPatch>(body).and_then(|(rev, target, patch)| {
                     let stems = stems()?;
-                    Ok(needs::update(&dir, &rev, &target, &need, patch, &stems).map(|()| None))
+                    Ok(needs::update(&dir, &rev, &target, &need, patch, &stems).map(plain))
                 })
             } else {
                 targeted::<NoChange>(body).and_then(|(rev, target, _)| {
                     let stems = stems()?;
-                    Ok(needs::remove(&dir, &rev, &target, &need, &stems).map(|()| None))
+                    Ok(needs::remove(&dir, &rev, &target, &need, &stems).map(plain))
                 })
             }
         }
         _ => {
             let Some(group) = percent_decode(parts[2]) else { return Reply::text(404, "no such group") };
-            parse::<groups::GroupPatch>(body).map(|b| groups::update_group(&dir, &b.revision, &group, b.change).map(|()| None))
+            parse::<groups::GroupPatch>(body).map(|b| groups::update_group(&dir, &b.revision, &group, b.change).map(plain))
         }
     };
-    let made = match made {
+    let (id_made, revision) = match wrote {
         Err(reply) => return reply,
-        Ok(Ok(made)) => made,
+        Ok(Ok(done)) => done,
         Ok(Err(e)) => {
             return Reply::text(write_status(&e), &e.to_string());
         }
     };
+    // The project is read again, and someone may have saved the file since:
+    // `revision` is what this write left, `project.tree.revision` what is there.
     match scan::project(&site.main_clone, &site.models, &id) {
         Ok(Some(project)) => {
-            let mut json = serde_json::json!({ "project": project });
-            if let Some(made) = made {
+            let mut json = serde_json::json!({ "project": project, "revision": revision });
+            if let Some(made) = id_made {
                 json["id"] = made.into();
             }
             Reply { status: if matches!(route, "patch" | "flags" | "need patch" | "need removal") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }

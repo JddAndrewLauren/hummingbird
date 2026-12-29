@@ -298,7 +298,7 @@ export function App() {
   /** Runs a write to one project's `library.yaml` after the page's own
    * earlier ones, so a save and the click that caused it both land (#953). */
   const treeWrite = async (p: Project, base: string, run: (revision: string) => Promise<Written>) => {
-    await own.current.run(p.id, base, (rev) => write(() => run(rev)), (done) => done.project.tree.revision);
+    await own.current.run(p.id, base, (rev) => write(() => run(rev)), (done) => done.revision);
   };
   const needWrites =
     (p: Project) =>

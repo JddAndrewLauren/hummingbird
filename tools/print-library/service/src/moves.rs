@@ -165,6 +165,26 @@ pub fn owners(main_clone: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Whether the entry for `stem` in the file of the project at `project_dir`
+/// is what places the model there, so that dropping it would hand the model
+/// to another project or leave it loose: its files sit outside the project's
+/// folder, or another project lists it too. A file that cannot be read may
+/// list it.
+pub(crate) fn placed_by_entry(project_dir: &Path, stem: &str) -> bool {
+    let id = project_dir.file_name().and_then(|n| n.to_str());
+    if folder_project(stem).as_deref() != id {
+        return true;
+    }
+    let Some(main_clone) = project_dir.parent().and_then(Path::parent) else { return true };
+    project_ids(main_clone).iter().filter(|other| Some(other.as_str()) != id).any(|other| {
+        match groups::read(&main_clone.join(scan::PROJECTS_DIR).join(other)) {
+            Ok(Read::Absent) => false,
+            Ok(Read::Ok { file, .. }) => file.models.iter().any(|m| m.path == stem),
+            Ok(Read::Broken { .. }) | Err(_) => true,
+        }
+    })
+}
+
 /// Whether `stem` is a plain relative path inside the synced folder: no
 /// `.` or `..` part, no empty part, no leading root or drive, no NUL or
 /// backslash (#930 review). The move route refuses any other (422), and

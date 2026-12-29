@@ -25,7 +25,8 @@ export class OwnWrites {
   }
 
   /** Runs `write`, begun on revision `base`, after the project's earlier
-   * writes; `revisionOf` reads the revision it left. */
+   * writes; `revisionOf` reads the revision it
+   * left: what the write itself wrote, never what the file was read at since. */
   run<T>(project: string, base: string, write: (revision: string) => Promise<T>, revisionOf: (done: T) => string): Promise<T> {
     const c = this.chain(project);
     const mine = c.tail.then(async () => {

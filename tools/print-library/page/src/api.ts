@@ -24,7 +24,10 @@ export class WriteRefused extends Error {
 }
 
 export interface Written {
+  /** The project as read just after the write, by then perhaps changed by someone else. */
   project: Project;
+  /** The revision of `library.yaml` this write left: the only one the page may call its own (#953). */
+  revision: string;
   /** The new group's or wanted model's id. */
   id?: string;
 }

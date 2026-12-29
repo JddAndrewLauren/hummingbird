@@ -405,7 +405,9 @@ The routes:
 - `POST /api/projects/<id>/groups`, `PATCH /api/projects/<id>/groups/<group>`
   and `POST /api/projects/<id>/wanted` (#929): create a group, change one,
   add a wanted model. Each JSON body names the `revision` of the project's
-  `library.yaml` the page read; each answers the project scanned afresh.
+  `library.yaml` the page read; each answers the project scanned afresh,
+  and the `revision` the write itself left (someone may have saved the file
+  between the two).
   409 when the file changed on disk since (nothing is written; the page
   reloads), 422 for a request that is wrong.
 - `PATCH /api/projects/<id>/flags` (#932): `{revision, group? | model?,
@@ -561,14 +563,17 @@ wanted:                   # models with no file yet
   from the page.
 - **Star and archive** (#932). The project, each group and each model entry
   carry `starred` and `archived`. Flagging a model with no entry writes one
-  at the top level; an entry left carrying nothing is dropped. Counts are of
+  at the top level; an entry left carrying nothing is dropped,
+  unless it is what places the model in this project (one moved in from
+  elsewhere). Counts are of
   live things: an archived model, or one inside an archived group, is not
   counted, though an archived group still counts what it holds. The scan
   returns archived things, marked.
 - **Needs** (#953) sit on the project, a group or a model entry, and move
   with the group or model that carries them, to another project too. An
   entry carrying only needs is kept. A wanted model carries none, and the
-  needs of an entry whose file is gone are kept but not shown.
+  needs of an entry whose file is gone are kept but not shown. A null
+  reads as absent, and a need a write did not touch goes back as it was.
 - **Models are never moved on disk.** A group is a view over the files.
 
 ## Install: start it at login

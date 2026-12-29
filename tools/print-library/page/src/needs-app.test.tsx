@@ -15,6 +15,9 @@ import type { Need, Project } from "./library";
 let rev = 1;
 let needs: Need[] = [];
 let queued: string[] = [];
+/** An outside save landing after a write and before the service reads the
+ * project back for its answer. */
+let outside: (() => void) | null = null;
 const writes: { method: string; url: string; body: Record<string, unknown> }[] = [];
 
 const project = (id: string, own: Need[], revision: string): Project => ({
@@ -56,7 +59,10 @@ async function service(url: string, init: RequestInit = {}): Promise<Response> {
   if (method === "POST") needs = [...needs, { id: `n${rev}`, kind: "other", text: body.text as string, done: false }];
   else if (method === "DELETE") needs = needs.filter((n) => n.id !== id);
   else needs = needs.map((n) => (n.id === id ? { ...n, ...(body.text ? { text: body.text as string } : {}), ...("done" in body ? { done: body.done as boolean } : {}) } : n));
-  return json({ project: waiting() });
+  const revision = `r${rev}`;
+  outside?.();
+  outside = null;
+  return json({ project: waiting(), revision });
 }
 
 let root: Root;
@@ -82,6 +88,7 @@ beforeEach(() => {
     { id: "n-b", kind: "other", text: "Hear from Sam", done: false },
   ];
   queued = [];
+  outside = null;
   writes.length = 0;
   vi.stubGlobal("fetch", vi.fn(service));
   vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
@@ -112,6 +119,23 @@ describe("needs on the page", () => {
     ]);
     expect(needs.map((n) => [n.text, n.done])).toEqual([["Pick two colours", false], ["Hear from Sam", true]]);
     expect($<HTMLInputElement>('[data-need="n-b"] input').checked).toBe(true);
+  });
+
+  it("does not send a write on over an outside save that landed behind the one before it", async () => {
+    await open("?project=waiting");
+    outside = () => {
+      rev = 50;
+      needs = needs.map((n) => (n.id === "n-b" ? { ...n, text: "Hear from Sam by hand" } : n));
+    };
+    act(() => {
+      $('[data-need="n-a"] input[type=checkbox]').click();
+      $('[data-need="n-b"] input[type=checkbox]').click();
+    });
+    await settle();
+    // The second names what this page's own write left, never the outside revision.
+    expect(writes.map((w) => w.body.revision)).toEqual(["r1", "r2"]);
+    expect(needs[1]).toMatchObject({ text: "Hear from Sam by hand", done: false });
+    expect($(".notice").textContent).toContain("Not saved");
   });
 
   it("adds by text and by the preset, and removes", async () => {

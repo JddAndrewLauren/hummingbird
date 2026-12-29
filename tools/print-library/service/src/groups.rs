@@ -28,7 +28,8 @@
 //! from the page and from every count, and hides everything inside an
 //! archived group ([`gone_groups`], [`is_live`]); it never moves or deletes
 //! a file. Flagging a model with no entry writes one at the top level, and
-//! an entry left carrying nothing is dropped.
+//! an entry left carrying nothing is dropped, unless it is what places the
+//! model in this project.
 //!
 //! **Needs** (#953). The project itself, each group and each model entry may
 //! carry a `needs` list; `crate::needs` says what a need is and changes
@@ -62,6 +63,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
+use crate::moves;
 use crate::needs::{self, Need, NeedView};
 
 /// The file's name in a project's folder.
@@ -446,6 +448,16 @@ impl From<io::Error> for WriteError {
     }
 }
 
+/// A write done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrote<T> {
+    /// What it made: a new thing's id, or nothing.
+    pub made: T,
+    /// The revision of the bytes it wrote. Not what the file holds when it
+    /// is next read: someone else may have saved it since.
+    pub revision: String,
+}
+
 /// A new group.
 #[derive(Debug, Clone, Deserialize)]
 pub struct NewGroup {
@@ -501,7 +513,7 @@ pub struct Flags {
 /// none; an entry left carrying nothing is dropped ([`drop_bare_entry`]). `stems`
 /// are the project's models that have files: only those can be flagged.
 /// Nothing is moved or deleted on disk.
-pub fn set_flags(project_dir: &Path, base: &str, target: &Target, flags: Flags, stems: &HashSet<String>) -> Result<(), WriteError> {
+pub fn set_flags(project_dir: &Path, base: &str, target: &Target, flags: Flags, stems: &HashSet<String>) -> Result<Wrote<()>, WriteError> {
     if flags.starred.is_none() && flags.archived.is_none() {
         return Err(WriteError::Invalid("name `starred` or `archived`".into()));
     }
@@ -524,7 +536,7 @@ pub fn set_flags(project_dir: &Path, base: &str, target: &Target, flags: Flags, 
             *archived = v;
         }
         if let Target::Model(path) = target {
-            drop_bare_entry(file, path);
+            drop_bare_entry(project_dir, file, path);
         }
         Ok(())
     })
@@ -561,8 +573,13 @@ pub(crate) fn entry_mut<'a>(file: &'a mut LibraryFile, path: &str, stems: &HashS
 }
 
 /// Drops model `path`'s entry if it carries nothing: no group, name, note,
-/// flag, need or unknown key. An unlisted model is the same thing.
-pub(crate) fn drop_bare_entry(file: &mut LibraryFile, path: &str) {
+/// flag, need or unknown key. An unlisted model is the same thing, but only
+/// where the entry is not what places the model in this project: one moved
+/// in by its entry alone keeps it (`crate::moves::placed_by_entry`).
+pub(crate) fn drop_bare_entry(project_dir: &Path, file: &mut LibraryFile, path: &str) {
+    if moves::placed_by_entry(project_dir, path) {
+        return;
+    }
     file.models.retain(|m| {
         m.path != path || m.group.is_some() || m.name.is_some() || m.note.is_some() || m.starred || m.archived || !m.needs.is_empty() || !m.extra.is_empty()
     });
@@ -570,7 +587,7 @@ pub(crate) fn drop_bare_entry(file: &mut LibraryFile, path: &str) {
 
 /// Adds a group at the end of the array and returns its id. A new
 /// iteration is the current one; its siblings become superseded.
-pub fn create_group(project_dir: &Path, base: &str, new: NewGroup) -> Result<String, WriteError> {
+pub fn create_group(project_dir: &Path, base: &str, new: NewGroup) -> Result<Wrote<String>, WriteError> {
     edit(project_dir, base, |file| {
         let name = clean_name(&new.name)?;
         let kind = check_kind(&new.kind)?;
@@ -597,7 +614,7 @@ pub fn create_group(project_dir: &Path, base: &str, new: NewGroup) -> Result<Str
 }
 
 /// Changes one group in place.
-pub fn update_group(project_dir: &Path, base: &str, id: &str, patch: GroupPatch) -> Result<(), WriteError> {
+pub fn update_group(project_dir: &Path, base: &str, id: &str, patch: GroupPatch) -> Result<Wrote<()>, WriteError> {
     edit(project_dir, base, |file| {
         let i = file.groups.iter().position(|g| g.id == id).ok_or_else(|| WriteError::NoGroup(id.to_string()))?;
         if let Some(name) = &patch.name {
@@ -646,7 +663,7 @@ pub fn update_group(project_dir: &Path, base: &str, id: &str, patch: GroupPatch)
 }
 
 /// Adds a wanted model and returns its id.
-pub fn create_wanted(project_dir: &Path, base: &str, new: NewWanted) -> Result<String, WriteError> {
+pub fn create_wanted(project_dir: &Path, base: &str, new: NewWanted) -> Result<Wrote<String>, WriteError> {
     edit(project_dir, base, |file| {
         let name = clean_name(&new.name)?;
         let group = check_group(file, new.group.as_deref())?;
@@ -730,7 +747,7 @@ pub fn new_id(file: &LibraryFile, prefix: char) -> String {
     const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     let needs = file.needs.iter().chain(file.groups.iter().flat_map(|g| &g.needs)).chain(file.models.iter().flat_map(|m| &m.needs));
     let taken: HashSet<&str> =
-        file.groups.iter().map(|g| g.id.as_str()).chain(file.wanted.iter().map(|w| w.id.as_str())).chain(needs.map(|n| n.id.as_str())).collect();
+        file.groups.iter().map(|g| g.id.as_str()).chain(file.wanted.iter().map(|w| w.id.as_str())).chain(needs.map(|n| n.id())).collect();
     loop {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
         let mut x = nanos ^ COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(std::process::id());
@@ -752,7 +769,7 @@ pub fn new_id(file: &LibraryFile, prefix: char) -> String {
 
 /// Reads the file, checks `base` against it, applies `change`, and writes
 /// the result atomically. Nothing is written when any step refuses.
-pub(crate) fn edit<T>(project_dir: &Path, base: &str, change: impl FnOnce(&mut LibraryFile) -> Result<T, WriteError>) -> Result<T, WriteError> {
+pub(crate) fn edit<T>(project_dir: &Path, base: &str, change: impl FnOnce(&mut LibraryFile) -> Result<T, WriteError>) -> Result<Wrote<T>, WriteError> {
     let read = read(project_dir)?;
     if read.revision() != base {
         return Err(WriteError::Stale { current: read.revision().to_string() });
@@ -768,7 +785,7 @@ pub(crate) fn edit<T>(project_dir: &Path, base: &str, change: impl FnOnce(&mut L
     tmp.write_all(text.as_bytes())?;
     tmp.as_file().sync_all()?;
     tmp.persist(project_dir.join(FILE)).map_err(|e| WriteError::Io(e.error))?;
-    Ok(out)
+    Ok(Wrote { made: out, revision: revision(text.as_bytes()) })
 }
 
 #[cfg(test)]
