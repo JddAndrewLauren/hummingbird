@@ -46,7 +46,7 @@ async function draw(now: Inbox | null, over: Partial<InboxSectionProps> = {}) {
   root = createRoot(at);
   const load = async () => JSON.stringify(inbox.now);
   const props: InboxSectionProps = { changes: 0, projects, modelHref: (p) => `?model=${p}`, onModel: () => {}, onKept: () => {}, load, ...over };
-  const redraw = (changes: number) => act(async () => root!.render(<InboxSection {...props} changes={changes} />));
+  const redraw = (changes: number, now: Partial<InboxSectionProps> = {}) => act(async () => root!.render(<InboxSection {...props} {...now} changes={changes} />));
   await redraw(0);
   return { inbox, redraw };
 }
@@ -103,11 +103,41 @@ describe("the download inbox", () => {
     expect(keep.mock.calls).toEqual([[{ ...grille, copies: [] }, { source: "https://example.invalid/7", project: "cable-tidy" }]]);
   });
 
-  it("says why a file was refused and keeps the card", async () => {
-    await draw({ items: [grille], others: [] }, { keep: () => Promise.reject(new Error("that file changed since it was drawn")) });
+  it.each([
+    ["was replaced", [{ ...grille, revision: "r2" }]],
+    ["is gone", []],
+  ])("still says why a file was refused once the redraw shows it %s", async (_, items) => {
+    const keep = () => {
+      box.inbox.now = { items, others: [] };
+      return Promise.reject(new Error("that file changed since it was drawn"));
+    };
+    const box = await draw({ items: [grille], others: [] }, { keep });
+    await click("Title, link and project");
     await click("Keep");
-    expect(at.querySelector('[role="alert"]')!.textContent).toBe("that file changed since it was drawn");
-    expect(button("Keep").disabled).toBe(false);
+    expect(at.querySelector('[role="alert"]')!.textContent).toBe("Fan grille was not filed — that file changed since it was drawn.");
+    // What was typed for the old file is not put on the new one.
+    expect(at.querySelector(".inbox-more")).toBeNull();
+    expect(at.querySelectorAll("form")).toHaveLength(items.length);
+  });
+
+  it("keeps what is typed when a copy under a shorter name arrives", async () => {
+    const box = await draw({ items: [grille], others: [] });
+    await click("Title, link and project");
+    await type(at.querySelectorAll("input")[1], "https://example.invalid/7");
+    box.inbox.now = { items: [{ ...grille, file: "fan.3mf", copies: [grille.file] }], others: [] };
+    await box.redraw(1);
+    expect(at.querySelectorAll("input")[1].value).toBe("https://example.invalid/7");
+  });
+
+  it("sends the project it shows, not one archived since it was chosen", async () => {
+    const keep = vi.fn(async () => kept);
+    const box = await draw({ items: [grille], others: [] }, { keep });
+    await click("Title, link and project");
+    await type(at.querySelector("select")!, "cable-tidy");
+    await box.redraw(1, { projects: [] });
+    expect(at.querySelector("select")!.value).toBe("");
+    await click("Keep");
+    expect(keep.mock.calls).toEqual([[grille, {}]]);
   });
 
   it("does not offer Keep for a file that does not open; Skip still works", async () => {

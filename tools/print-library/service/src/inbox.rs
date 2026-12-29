@@ -20,8 +20,9 @@
 //! before it is shown or written. No file names its public page, so for one
 //! that came from MakerWorld [`Item::search`] is a search for it there.
 //!
-//! A 3MF that does not open is listed with its `problem` and cannot be kept:
-//! it is usually one still being downloaded or synced.
+//! A 3MF that does not open, or an STL that stops before its end, is listed
+//! with its `problem` and cannot be kept: it is usually one still being
+//! downloaded, unpacked or synced. Other formats are not checked.
 //!
 //! **Keep** makes a new folder, `models/downloaded/<name>/` or
 //! `projects/<id>/models/<name>/`, never an existing one (a second gets
@@ -292,7 +293,11 @@ pub fn keep(inbox: &Path, main_clone: &Path, models: &Path, req: &Keep) -> Resul
         return Err(e.into());
     }
 
-    let left = same_bytes(inbox, &req.file, &bytes)?.into_iter().filter(|name| fs::remove_file(path_in(inbox, name)).is_err()).collect();
+    // It is filed: from here on nothing may answer that it was not.
+    let left = match same_bytes(inbox, &req.file, &bytes) {
+        Ok(names) => names.into_iter().filter(|name| fs::remove_file(path_in(inbox, name)).is_err()).collect(),
+        Err(_) => vec![req.file.clone()],
+    };
     Ok(Kept { model: format!("{parent}/{name}/{name}"), readme: format!("{parent}/{name}/README.md"), left })
 }
 
@@ -308,7 +313,9 @@ pub fn skip(inbox: &Path, file: &str, base: &str) -> Result<(), InboxError> {
         let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
         let mut to = name.clone();
         let mut n = 2;
-        while taken(&aside, &to) {
+        // The disk is asked too: it may treat two spellings of an accented
+        // name as one file, and a rename would replace it.
+        while taken(&aside, &to) || fs::symlink_metadata(aside.join(&to)).is_ok() {
             to = format!("{stem} ({n}).{ext}");
             n += 1;
         }
@@ -396,6 +403,19 @@ fn place(folder: &Path, name: &str, bytes: &[u8], modified: Option<SystemTime>) 
     Ok(())
 }
 
+/// `s` as plain text in markdown: a file's own words must not become an
+/// image, a link or markup in the notebook.
+fn plain(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if "\\[]<>`".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The README, in the shape of the notebook's own for a model it did not
 /// design.
 fn readme(about: &About, from: &str, file: &str, date: &str, source: Option<&str>) -> String {
@@ -404,21 +424,21 @@ fn readme(about: &About, from: &str, file: &str, date: &str, source: Option<&str
         None if about.makerworld => format!("MakerWorld, page not recorded ([search for it]({}))", search_url(about)),
         None => "not recorded".to_string(),
     };
-    let or = |v: &Option<String>| v.clone().unwrap_or_else(|| "not recorded".to_string());
+    let or = |v: &Option<String>| v.as_deref().map_or("not recorded".to_string(), plain);
     let from = one_line(from).unwrap_or_default().replace('`', "'");
-    let profile = about.profile.as_ref().map(|p| format!("- **Print profile:** {p}\n")).unwrap_or_default();
+    let profile = about.profile.as_ref().map(|p| format!("- **Print profile:** {}\n", plain(p))).unwrap_or_default();
     format!(
         "# {title}\n\n\
          - **Source:** {source}\n\
          - **Author / license:** {designer}, {license}\n\
-         - **Downloaded / version:** {date}, as `{from}`\n\
+         - **Downloaded / version:** kept {date}, downloaded as `{from}`\n\
          {profile}\
          - **Files on disk:** `{file}`\n\n\
          ## Print settings\n\n\
          | Setting | Value |\n|---|---|\n| Printer | |\n| Material | |\n| Nozzle / layer height | |\n| Infill | |\n| Supports | |\n| Orientation | |\n\n\
          ## Log\n\n\
          - {date}: Kept from the download inbox.\n",
-        title = about.title,
+        title = plain(&about.title),
         designer = or(&about.designer),
         license = or(&about.license),
     )
@@ -456,6 +476,9 @@ fn about(file: &str, bytes: &[u8]) -> About {
     if bytes.is_empty() {
         return About { problem: Some("the file is empty; it may still be downloading or syncing".to_string()), ..named };
     }
+    if ext.eq_ignore_ascii_case("stl") && !whole_stl(bytes) {
+        return About { problem: Some("the STL is cut short; it may still be downloading or syncing".to_string()), ..named };
+    }
     if !ext.eq_ignore_ascii_case("3mf") {
         return named;
     }
@@ -481,6 +504,17 @@ fn about(file: &str, bytes: &[u8]) -> About {
     }
 }
 
+/// Whether an STL reaches its own end: a binary one holds the triangles it
+/// counts, a text one closes with `endsolid`.
+fn whole_stl(bytes: &[u8]) -> bool {
+    let counted = bytes.get(80..84).map(|n| u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as u64);
+    if counted.is_some_and(|n| bytes.len() as u64 >= 84 + 50 * n) {
+        return true;
+    }
+    let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(1024)..]).to_ascii_lowercase();
+    bytes.trim_ascii_start().starts_with(b"solid") && tail.contains("endsolid")
+}
+
 /// The `<metadata name="...">` values before the mesh, unescaped. Not an XML
 /// parser: it reads the one flat shape 3MF writers use, and a file written
 /// otherwise only loses its title.
@@ -497,9 +531,12 @@ fn metadata(xml: &str) -> HashMap<String, String> {
         if tag.ends_with('/') {
             continue;
         }
-        let (Some(name), Some(close)) = (name, after.find("</metadata")) else { continue };
-        out.entry(name.to_string()).or_insert_with(|| unescape(&after[..close]));
+        // Every search moves `rest` past what it read, so none is repeated.
+        let Some(close) = after.find("</metadata") else { break };
         rest = &after[close..];
+        if let Some(name) = name {
+            out.entry(name.to_string()).or_insert_with(|| unescape(&after[..close]));
+        }
     }
     out
 }
@@ -510,7 +547,7 @@ fn unescape(s: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let found = rest.find(';').filter(|end| *end <= 10).and_then(|end| {
+        let found = rest.bytes().take(11).position(|b| b == b';').and_then(|end| {
             let c = match &rest[1..end] {
                 "amp" => '&',
                 "lt" => '<',
@@ -576,6 +613,38 @@ mod tests {
         assert_eq!(m["License"], "BY-NC");
         assert!(!m.contains_key("Designer") && !m.contains_key("Late"));
         assert_eq!(one_line(&m["CopyRight"]), None);
+    }
+
+    #[test]
+    fn a_crafted_head_is_read_in_one_pass() {
+        // Each of these took minutes when every tag or `&` searched the rest.
+        let started = std::time::Instant::now();
+        assert!(metadata(&"<metadata name=\"a\">".repeat(50_000)).is_empty());
+        assert!(metadata(&format!("{}</metadata>", "<metadata>".repeat(100_000))).is_empty());
+        assert_eq!(unescape(&"&".repeat(1_000_000)).len(), 1_000_000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn an_stl_is_whole_when_it_reaches_its_end() {
+        let mut binary = vec![b' '; 80];
+        binary.extend(2u32.to_le_bytes());
+        binary.extend([0; 100]);
+        assert!(whole_stl(&binary));
+        assert!(!whole_stl(&binary[..150]) && !whole_stl(&binary[..40]));
+        // A binary header may start with `solid` too.
+        binary[..5].copy_from_slice(b"solid");
+        assert!(whole_stl(&binary) && !whole_stl(&binary[..150]));
+        let text = "solid clip\n facet normal 0 0 1\n endfacet\nendsolid clip\n";
+        assert!(whole_stl(text.as_bytes()) && !whole_stl(&text.as_bytes()[..40]));
+    }
+
+    #[test]
+    fn a_files_words_are_plain_text_in_the_readme() {
+        let about = About { title: "Clip ![x](https://example.invalid/p.png)".into(), designer: Some("<b>`A`".into()), ..About::default() };
+        let text = readme(&about, "clip.3mf", "clip.3mf", "2026-12-17", None);
+        assert!(text.contains(r"# Clip !\[x\](https://example.invalid/p.png)"), "{text}");
+        assert!(text.contains(r"\<b\>\`A\`"), "{text}");
     }
 
     #[test]

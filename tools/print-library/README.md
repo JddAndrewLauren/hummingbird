@@ -191,7 +191,8 @@ gets a card with what could be read (`service/src/writeup.rs`).
 Since #927 a card also carries a strip of up to four model thumbnails, and
 opens its project: the write-up's header (status, tags, description and
 next step, read-only) over every model as a card (thumbnail, name,
-formats; a model with no STL says so instead). A model is a stem (see the
+formats; a model with no STL shows its 3MF's picture, or says so when there
+is none). A model is a stem (see the
 glossary). Clicking a model opens
 the **viewer** over the page: orbit and zoom, its size in millimetres (the
 bounding box, in the file's own units), its files with size and age as
@@ -457,12 +458,13 @@ the picture, title, designer, license and print profile a 3MF carries.
 - **Skip** moves it to the inbox's own `skipped` folder. Nothing is deleted;
   empty that folder by hand.
 - Files with the same bytes are one card, and one the synced model folder
-  already holds says where. A file that does not open, usually one still
-  syncing, cannot be kept yet. Files that are not models are named below the
+  already holds says where. A 3MF that does not open or an STL that is cut
+  short, usually one still syncing or being unpacked, cannot be kept yet;
+  other formats are not checked, so let those finish first. Files that are not models are named below the
   cards: unpack a zip into the inbox by hand. Subfolders are not looked at.
 
-A model with no STL shows the picture its 3MF carries on its card and in the
-viewer, in the inbox and in the library alike.
+A model with no STL shows the picture its 3MF carries on its card, waiting
+or kept, and once kept in the viewer too.
 
 To set it up:
 
@@ -650,7 +652,8 @@ write-up with no front matter, one whose front matter is never closed; two
 loose model folders; a few notes under `kb/` and `resources/` (one with
 an image), linked to and from the herb planter's write-up; a `queue.yaml`
 with rows from two projects (one printing, one printed, one whose file is
-gone); and an invented project template (`templates/project.md`) that the
+gone); an inbox with a 3MF there twice, an STL, a file the library already
+holds and a zip; and an invented project template (`templates/project.md`) that the
 demo's config names, so New works. The copy's git config names an invented
 author, so Commit works. Everything the page writes, and every commit,
 goes into the temp copy.

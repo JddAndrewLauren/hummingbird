@@ -437,4 +437,6 @@ textarea.ed-field.commit-message:focus { box-shadow: var(--ring-focus); }
 .inbox-more input, .inbox-more select { width: 100%; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border-default); border-radius: var(--radius-control);
   background: var(--surface-card); color: var(--text-primary); font: var(--type-body-sm); }
 .inbox-more input:focus-visible, .inbox-more select:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring-focus); }
+/* The one row is the stage's height, so a tall picture shrinks to fit. */
+.viewer .nopreview { grid-template-rows: minmax(0, 1fr); }
 .viewer .nopreview img { max-width: 100%; max-height: 100%; object-fit: contain; }

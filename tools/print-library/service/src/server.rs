@@ -787,7 +787,7 @@ fn model_file(models: &Path, encoded: &str) -> Reply {
     };
     match fs::read(&target) {
         Ok(body) => {
-            let stl = encoded.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("stl"));
+            let stl = target.extension().is_some_and(|e| e.eq_ignore_ascii_case("stl"));
             Reply { status: 200, content_type: if stl { "model/stl" } else { "application/octet-stream" }, body }
         }
         Err(_) => Reply::text(404, "not found"),

@@ -240,3 +240,13 @@ fn the_scan_route_carries_the_notes() {
         assert!(notes[0].get(key).is_some(), "missing `{key}` in {}", notes[0]);
     }
 }
+
+#[test]
+fn an_stls_type_follows_its_decoded_name() {
+    let page = page();
+    let (_d, site) = site(page.path());
+    for url in ["/api/file/projects/cable-tidy/clip-large.stl", "/api/file/projects/cable-tidy/clip-large%2Estl"] {
+        let r = handle(&site, "GET", url, Some("127.0.0.1:4926"), None);
+        assert_eq!((r.status, r.content_type), (200, "model/stl"), "{url}");
+    }
+}

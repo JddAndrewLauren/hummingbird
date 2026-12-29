@@ -6,8 +6,10 @@
 //
 // The section is drawn only when something waits, or something was just
 // done here. It reads the inbox again on every change notice (`changes`),
-// and a card is keyed by its file and revision, so a redraw keeps what is
-// being typed, while a file replaced on disk starts a new card.
+// and a card is keyed by its revision, so a redraw (or a copy of the same
+// file arriving) keeps what is being typed, while a file replaced on disk
+// starts a new card. A refusal is said here, not on the card, since the
+// redraw that follows it may take the card away.
 import { Box, Check, ChevronDown, ExternalLink } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { count } from "./format";
@@ -31,7 +33,7 @@ export interface InboxSectionProps {
   skip?: (item: InboxItem) => Promise<unknown>;
 }
 
-type Done = { kept: Kept; title: string } | { skipped: string };
+type Done = { kept: Kept; title: string } | { skipped: string } | { refused: string; title: string };
 
 export function InboxSection({ changes, projects, modelHref, onModel, onKept, load = fetchInboxText, keep = keepItem, skip = skipItem }: InboxSectionProps) {
   const [inbox, setInbox] = useState<Inbox | null>(null);
@@ -64,7 +66,11 @@ export function InboxSection({ changes, projects, modelHref, onModel, onKept, lo
         <h2>Downloads</h2>
         <span className="badge">{inbox.items.length} waiting</span>
       </div>
-      {done && (
+      {done && "refused" in done ? (
+        <p className="notice error" role="alert">
+          {done.title} was not filed — {done.refused}.
+        </p>
+      ) : done && (
         <p className="notice" role="status">
           {"kept" in done ? (
             <>
@@ -80,7 +86,7 @@ export function InboxSection({ changes, projects, modelHref, onModel, onKept, lo
                 {done.title}
               </a>{" "}
               in {done.kept.model.slice(0, done.kept.model.lastIndexOf("/"))}.
-              {done.kept.left.length > 0 && ` Still in the inbox, and safe to delete: ${done.kept.left.join(", ")}.`}
+              {done.kept.left.length > 0 && ` Could not be taken out of the inbox: ${done.kept.left.join(", ")}.`}
             </>
           ) : (
             <>Skipped {done.skipped}. It is in the inbox’s “skipped” folder.</>
@@ -91,7 +97,7 @@ export function InboxSection({ changes, projects, modelHref, onModel, onKept, lo
         <div className="inbox-cards">
           {inbox.items.map((item) => (
             <InboxCard
-              key={`${item.file}:${item.revision}`}
+              key={item.revision}
               item={item}
               projects={projects}
               onKeep={async (as) => {
@@ -104,7 +110,10 @@ export function InboxSection({ changes, projects, modelHref, onModel, onKept, lo
                 await refresh();
                 setDone({ skipped: item.title });
               }}
-              onRefused={refresh}
+              onRefused={(why) => {
+                setDone({ refused: why, title: item.title });
+                void refresh();
+              }}
             />
           ))}
         </div>
@@ -123,7 +132,7 @@ interface CardProps {
   projects: readonly Project[];
   onKeep: (as: KeepAs) => Promise<void>;
   onSkip: () => Promise<void>;
-  onRefused: () => Promise<void>;
+  onRefused: (why: string) => void;
 }
 
 function InboxCard({ item, projects, onKeep, onSkip, onRefused }: CardProps) {
@@ -132,24 +141,21 @@ function InboxCard({ item, projects, onKeep, onSkip, onRefused }: CardProps) {
   const [source, setSource] = useState("");
   const [project, setProject] = useState("");
   const [busy, setBusy] = useState<"keep" | "skip" | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // A project archived since it was chosen is no longer offered, or sent.
+  const dest = projects.some((p) => p.id === project) ? project : "";
 
   const run = (what: "keep" | "skip", go: () => Promise<void>) => {
     if (busy) return;
     setBusy(what);
-    setError(null);
     go()
-      .catch((e: Error) => {
-        setError(e.message);
-        void onRefused();
-      })
+      .catch((e: Error) => onRefused(e.message))
       .finally(() => setBusy(null));
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (item.problem) return;
     const said = title.trim();
-    run("keep", () => onKeep({ ...(said && said !== item.title ? { title: said } : {}), ...(source.trim() ? { source: source.trim() } : {}), ...(project ? { project } : {}) }));
+    run("keep", () => onKeep({ ...(said && said !== item.title ? { title: said } : {}), ...(source.trim() ? { source: source.trim() } : {}), ...(dest ? { project: dest } : {}) }));
   };
 
   const ext = item.file.slice(item.file.lastIndexOf(".") + 1).toUpperCase();
@@ -188,7 +194,7 @@ function InboxCard({ item, projects, onKeep, onSkip, onRefused }: CardProps) {
             )}
             <label>
               <span className="hb-meta">Keep in</span>
-              <select value={project} onChange={(e) => setProject(e.target.value)}>
+              <select value={dest} onChange={(e) => setProject(e.target.value)}>
                 <option value="">No project</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -198,11 +204,6 @@ function InboxCard({ item, projects, onKeep, onSkip, onRefused }: CardProps) {
               </select>
             </label>
           </div>
-        )}
-        {error && (
-          <p className="notice error" role="alert">
-            {error}
-          </p>
         )}
         <div className="inbox-acts">
           <button type="submit" className="btn sm" disabled={!!item.problem || !!busy}>

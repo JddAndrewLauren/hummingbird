@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use print_library::files::revision;
 use print_library::fixture;
 use print_library::server::{handle_with_body, Reply, Site};
 use serde_json::{json, Value};
@@ -95,7 +96,7 @@ fn keep_files_a_download_and_empties_its_place_in_the_inbox() {
 
     assert_eq!(fs::read(fx.site.models.join("models/downloaded/120mm-fan-grille/120mm-fan-grille.3mf")).unwrap(), bytes);
     let readme = fx.readme(kept["readme"].as_str().unwrap());
-    for part in ["# 120mm fan grille\n", "Quill & Bracket, BY-NC", "2026-12-17, as `120mm+fan+grille.3mf`", "keyword=120mm%20fan", "0.2mm layer, 3 walls", "## Print settings", "## Log"] {
+    for part in ["# 120mm fan grille\n", "Quill & Bracket, BY-NC", "kept 2026-12-17, downloaded as `120mm+fan+grille.3mf`", "keyword=120mm%20fan", "0.2mm layer, 3 walls", "## Print settings", "## Log"] {
         assert!(readme.contains(part), "missing {part:?} in\n{readme}");
     }
     assert!(!fx.inbox.join(GRILLE).exists() && !fx.inbox.join(COPY).exists());
@@ -136,16 +137,21 @@ fn a_changed_or_missing_file_is_refused_and_nothing_is_written() {
     let fx = Fx::new();
     let old = fx.item("bag_clip.stl")["revision"].clone();
     fs::write(fx.inbox.join("bag_clip.stl"), "another download entirely").unwrap();
+    let (outside, zip) = ("../models/projects/cable-tidy/base-plate.stl", "drawer_divider_set.zip");
+    let of = |name: &str| revision(&fs::read(fx.inbox.join(name)).unwrap());
     for (route, body) in [
         ("/api/inbox/keep", json!({ "file": "bag_clip.stl", "revision": old, "date": "2026-12-17" })),
         ("/api/inbox/skip", json!({ "file": "bag_clip.stl", "revision": old })),
         ("/api/inbox/keep", json!({ "file": "gone.stl", "revision": old, "date": "2026-12-17" })),
-        ("/api/inbox/keep", json!({ "file": "../models/projects/cable-tidy/base-plate.stl", "revision": old, "date": "2026-12-17" })),
-        ("/api/inbox/skip", json!({ "file": "drawer_divider_set.zip", "revision": old })),
+        // Named with their own revisions, so only the name can refuse them.
+        ("/api/inbox/keep", json!({ "file": outside, "revision": of(outside), "date": "2026-12-17" })),
+        ("/api/inbox/skip", json!({ "file": outside, "revision": of(outside) })),
+        ("/api/inbox/skip", json!({ "file": zip, "revision": of(zip) })),
     ] {
         assert_eq!(fx.post(route, body.clone()).status, 409, "{route} {body}");
     }
     assert_eq!(fs::read_to_string(fx.inbox.join("bag_clip.stl")).unwrap(), "another download entirely");
+    assert!(fx.inbox.join(outside).exists() && fx.inbox.join(zip).exists());
     assert!(!fx.site.models.join("models").exists());
     assert!(!fx.site.main_clone.join("models").exists());
 }
@@ -160,10 +166,11 @@ fn a_wrong_request_is_refused() {
 }
 
 #[test]
-fn half_a_3mf_is_listed_with_its_problem_and_not_kept() {
+fn half_a_file_is_listed_with_its_problem_and_not_kept() {
     let fx = Fx::new();
     let whole = fs::read(fx.inbox.join(GRILLE)).unwrap();
-    for (name, bytes) in [("half.3mf", &whole[..whole.len() / 2]), ("empty.stl", &[][..])] {
+    let stl = fs::read(fx.inbox.join("bag_clip.stl")).unwrap();
+    for (name, bytes) in [("half.3mf", &whole[..whole.len() / 2]), ("half.stl", &stl[..stl.len() / 2]), ("empty.stl", &[][..])] {
         fs::write(fx.inbox.join(name), bytes).unwrap();
         assert!(fx.item(name)["problem"].as_str().unwrap().contains("still be downloading"));
         assert_eq!(fx.keep(name, json!({})).status, 422);
@@ -223,11 +230,26 @@ fn skip_sets_a_download_and_its_copies_aside() {
 }
 
 #[test]
+fn skip_never_replaces_a_name_the_disk_treats_as_the_same() {
+    let fx = Fx::new();
+    fs::create_dir_all(fx.inbox.join("skipped")).unwrap();
+    // One name, composed and decomposed: one file on a Mac, two on Linux.
+    fs::write(fx.inbox.join("skipped/caf\u{e9}.stl"), "an earlier one").unwrap();
+    fs::copy(fx.inbox.join("bag_clip.stl"), fx.inbox.join("cafe\u{301}.stl")).unwrap();
+    fs::remove_file(fx.inbox.join("bag_clip.stl")).unwrap();
+    let item = fx.list()["items"].as_array().unwrap().iter().find(|i| i["file"].as_str().unwrap().starts_with("caf")).unwrap().clone();
+    assert_eq!(fx.post("/api/inbox/skip", json!({ "file": item["file"], "revision": item["revision"] })).status, 200);
+    assert_eq!(fs::read_dir(fx.inbox.join("skipped")).unwrap().count(), 2);
+    assert_eq!(fs::read_to_string(fx.inbox.join("skipped/caf\u{e9}.stl")).unwrap(), "an earlier one");
+}
+
+#[test]
 fn pictures_come_from_3mfs_only_and_stay_confined() {
     let fx = Fx::new();
     let r = fx.get("/api/inbox/picture/120mm%2Bfan%2Bgrille.3mf");
     assert_eq!((r.status, r.content_type), (200, "image/png"));
-    for bad in ["bag_clip.stl", "drawer_divider_set.zip", "..%2Fnotebook%2Fqueue.yaml", "gone.3mf"] {
+    fs::copy(fx.inbox.join(GRILLE), fx.inbox.join("../outside.3mf")).unwrap();
+    for bad in ["bag_clip.stl", "drawer_divider_set.zip", "..%2Foutside.3mf", "gone.3mf"] {
         assert_eq!(fx.get(&format!("/api/inbox/picture/{bad}")).status, 404, "{bad}");
     }
     let model = json_of(&fx.keep(GRILLE, json!({})))["model"].as_str().unwrap().to_string();
