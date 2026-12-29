@@ -135,7 +135,6 @@ export function App() {
   const [moving, setMoving] = useState<Thing | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [queueOpen, setQueueOpen] = useState(initialQueueOpen);
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
   /** The models last added to the queue, while any of them is held (#953). */
   const [warned, setWarned] = useState<string[] | null>(null);
@@ -466,13 +465,6 @@ export function App() {
       /* kept for this visit only */
     }
   };
-  const fold = (key: string) =>
-    setFolded((was) => {
-      const next = new Set(was);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
-
   // `c` opens New (inside a project its groups', on the front page a new
   // project's, #931), unless something is being typed.
   useEffect(() => {
@@ -600,14 +592,12 @@ export function App() {
           library={library}
           queue={queue}
           trees={trees}
-          folded={folded}
-          onFold={fold}
           onChange={queue.error ? undefined : (i, change, base) => quiet(queueWrite(() => changeRow(base, i, change)))}
           onRemove={queue.error ? undefined : (i, base) => quiet(queueWrite(() => removeRow(base, i)))}
           onClear={queue.error ? undefined : (base) => void quiet(queueWrite(() => clearPrinted(base)))}
           onVerdict={queue.error ? undefined : verdict}
-          projectHref={(p, group) => href({ project: p.id, group, model: null })}
-          onProject={(p, group) => go({ project: p.id, group, model: null })}
+          projectHref={(p) => href({ project: p.id, group: null, model: null })}
+          onProject={(p) => go({ project: p.id, group: null, model: null })}
           onModel={openModel}
           notice={queueNotice}
         />

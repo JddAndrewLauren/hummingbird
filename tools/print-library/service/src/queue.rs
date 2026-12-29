@@ -7,10 +7,11 @@
 //!
 //! **Rows.** Each names a model (a stem, repo-relative, as in
 //! `library.yaml`), a quantity of at least one ([`MAX_QTY`] at most) and a
-//! state ([`STATES`]). The array's order is the order rows were added; the
-//! page sorts them for display, and rows are never ordered by hand. A row is
-//! addressed by its index, which is safe because every write names the
-//! revision it was based on.
+//! state ([`STATES`]). The array's order is the print order: a new row goes
+//! last, and [`RowPatch::to`] moves one. The page draws the printing rows
+//! first and the printed ones last, each in this order. A row is addressed
+//! by its index, which is safe because every write names the revision it was
+//! based on.
 //!
 //! **Adding.** Only a **printable** model can be added: one with a file in
 //! the synced model folder whose extension is on [`PRINTABLE`] (a mesh or a
@@ -281,6 +282,8 @@ impl From<io::Error> for WriteError {
 pub struct RowPatch {
     pub qty: Option<u32>,
     pub state: Option<String>,
+    /// The index the row has once moved; the others keep their order.
+    pub to: Option<usize>,
 }
 
 /// Adds each of `models` once: one more on its unprinted row, else a new
@@ -308,7 +311,7 @@ pub fn add(main_clone: &Path, models: &Path, base: &str, wanted: &[String]) -> R
     })
 }
 
-/// Changes row `index` in place.
+/// Changes row `index`, and moves it when the patch says where to.
 pub fn update(main_clone: &Path, base: &str, index: usize, patch: RowPatch) -> Result<(), WriteError> {
     if let Some(qty) = patch.qty {
         if !(1..=MAX_QTY).contains(&qty) {
@@ -333,6 +336,13 @@ pub fn update(main_clone: &Path, base: &str, index: usize, patch: RowPatch) -> R
                 row.extra.insert(PRINT.into(), print.into());
             }
             row.state = state;
+        }
+        if let Some(to) = patch.to {
+            if to >= file.rows.len() {
+                return Err(WriteError::NoRow(to));
+            }
+            let row = file.rows.remove(index);
+            file.rows.insert(to, row);
         }
         Ok(())
     })

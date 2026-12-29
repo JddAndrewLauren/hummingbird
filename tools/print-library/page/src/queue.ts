@@ -2,8 +2,8 @@
 // (`../../service/src/queue.rs`, the notebook's `queue.yaml`), the writes
 // that change it, and the pure reading of it the page draws: which models
 // are printable, what is left to print, what a group's "Queue all" adds,
-// and the panel's rows grouped by project and sub-headed by top-level
-// group. The queue is the library's own; nothing here is a hummingbird item.
+// and the panel's rows in print order, with where a dragged one lands. The
+// queue is the library's own; nothing here is a hummingbird item.
 //
 // Each write names the queue's revision as the page last read it; when the
 // file changed on disk since, the service refuses it (`WriteRefused.stale`)
@@ -75,9 +75,16 @@ async function send(method: "POST" | "PATCH" | "DELETE", url: string, body: obje
 // click happened (`base`), never the one a later refetch brought: a hand
 // edit landing between the click and the write is refused, not overwritten.
 
+/** `to` is the index the row has once moved. */
+export interface RowChange {
+  qty?: number;
+  state?: State;
+  to?: number;
+}
+
 /** Adds each model once: one more on its unprinted row, else a new row. */
 export const addToQueue = (base: string, models: string[]) => send("POST", "/api/queue", { revision: base, models });
-export const changeRow = (base: string, index: number, change: { qty?: number; state?: State }) =>
+export const changeRow = (base: string, index: number, change: RowChange) =>
   send("PATCH", `/api/queue/${index}`, { revision: base, ...change });
 export const removeRow = (base: string, index: number) => send("DELETE", `/api/queue/${index}`, { revision: base });
 export const clearPrinted = (base: string) => send("POST", "/api/queue/clear-printed", { revision: base });
@@ -138,26 +145,17 @@ export function queueAll(tree: Tree, node: Node, rows: readonly Row[]): Model[] 
 /** One row as the panel draws it, with where its model sits. */
 export interface PanelRow {
   index: number;
+  /** The same row across a redraw or a move, unlike its index. */
+  key: string;
   row: Row;
   /** `null` for a row whose file is gone. */
   model: Model | null;
   name: string;
-  /** The groups below the top-level one, down to the model's own. */
-  rest: string[];
-}
-
-export interface PanelSub {
-  /** The model's top-level group; `null` is the project's top level. */
-  group: Node | null;
-  rows: PanelRow[];
-}
-
-export interface PanelGroup {
-  /** A project id, or a loose folder's path. */
-  key: string;
-  title: string;
   project: Project | null;
-  subs: PanelSub[];
+  /** The project's title, or a loose model's folder. */
+  home: string;
+  /** The groups down to the model's own, outermost first. */
+  path: string[];
 }
 
 /** Printing first, then queued, printed last; otherwise the file's order. */
@@ -165,53 +163,70 @@ const RANK: Record<string, number> = { printing: 0, queued: 1, printed: 2 };
 const rank = (r: PanelRow) => RANK[r.row.state] ?? 1;
 
 /**
- * The panel's rows, grouped by project (in the order each first appears in
- * the queue) and sub-headed by the model's top-level group. A row goes
- * to the project whose scan lists its model (or, its file gone, whose
- * `library.yaml` lists it, in the group the entry names), else to the
- * project its path names, at that project's top level; one in no project
- * goes under its folder.
+ * The panel's rows in print order. A row goes to the project whose scan
+ * lists its model (or, its file gone, whose `library.yaml` lists it, in the
+ * group the entry names), else to the project its path names, at that
+ * project's top level; one in no project is named by its folder.
  */
-export function panelGroups(library: Library, trees: (p: Project) => Tree, rows: readonly Row[]): PanelGroup[] {
-  const groups = new Map<string, PanelGroup>();
-  rows.forEach((row, index) => {
-    const name = row.model.slice(row.model.lastIndexOf("/") + 1);
-    // The project whose scan lists the model owns the row (a model can be
-    // placed in a project other than the one its folder names); only a row
-    // no project lists falls back to the project its path names.
-    let project: Project | null = null;
-    let model: Model | null = null;
-    for (const p of library.projects) {
-      model = p.models.find((m) => m.path === row.model) ?? null;
-      if (model) {
-        project = p;
-        break;
+export function panelRows(library: Library, trees: (p: Project) => Tree, rows: readonly Row[]): PanelRow[] {
+  const seen = new Map<string, number>();
+  return rows
+    .map((row, index): PanelRow => {
+      const name = row.model.slice(row.model.lastIndexOf("/") + 1);
+      // The project whose scan lists the model owns the row (a model can be
+      // placed in a project other than the one its folder names); only a row
+      // no project lists falls back to the project its path names.
+      let project: Project | null = null;
+      let model: Model | null = null;
+      for (const p of library.projects) {
+        model = p.models.find((m) => m.path === row.model) ?? null;
+        if (model) {
+          project = p;
+          break;
+        }
       }
-    }
-    if (!project) project = library.projects.find((p) => p.tree.missing.some((m) => m.path === row.model)) ?? null;
-    if (!project) project = library.projects.find((p) => row.model.startsWith(`${p.path}/`)) ?? null;
-    if (!project && !row.missing) model = library.loose.flatMap((f) => f.models).find((m) => m.path === row.model) ?? null;
-    const folder = row.model.includes("/") ? row.model.slice(0, row.model.lastIndexOf("/")) : "";
-    const key = project ? project.id : folder;
-    let g = groups.get(key);
-    if (!g) {
-      g = { key, title: project ? project.title : folder || "the folder's top level", project, subs: [] };
-      groups.set(key, g);
-    }
-    // A missing row takes the group its library.yaml entry names, if any.
-    const placed = model ? model.group : (project?.tree.missing.find((m) => m.path === row.model)?.group ?? null);
-    const node = project && placed ? trees(project).byId.get(placed) : undefined;
-    const path = node ? pathTo(node).slice(1) : [];
-    const top = path[0] ?? null;
-    let sub = g.subs.find((s) => (s.group?.id ?? null) === (top?.id ?? null));
-    if (!sub) {
-      sub = { group: top, rows: [] };
-      g.subs.push(sub);
-    }
-    sub.rows.push({ index, row, model, name: model?.name ?? name, rest: path.slice(1).map((n) => n.name) });
-  });
-  for (const g of groups.values()) for (const s of g.subs) s.rows.sort((a, b) => rank(a) - rank(b));
-  return [...groups.values()];
+      if (!project) project = library.projects.find((p) => p.tree.missing.some((m) => m.path === row.model)) ?? null;
+      if (!project) project = library.projects.find((p) => row.model.startsWith(`${p.path}/`)) ?? null;
+      if (!project && !row.missing) model = library.loose.flatMap((f) => f.models).find((m) => m.path === row.model) ?? null;
+      const folder = row.model.includes("/") ? row.model.slice(0, row.model.lastIndexOf("/")) : "";
+      // A missing row takes the group its library.yaml entry names, if any.
+      const placed = model ? model.group : (project?.tree.missing.find((m) => m.path === row.model)?.group ?? null);
+      const node = project && placed ? trees(project).byId.get(placed) : undefined;
+      // A model can have a printed row beside its unprinted one.
+      const nth = seen.get(row.model) ?? 0;
+      seen.set(row.model, nth + 1);
+      return {
+        index,
+        key: `${row.model}#${nth}`,
+        row,
+        model,
+        name: model?.name ?? name,
+        project,
+        home: project ? project.title : folder || "the folder's top level",
+        path: node ? pathTo(node).slice(1).map((n) => n.name) : [],
+      };
+    })
+    .sort((a, b) => rank(a) - rank(b));
+}
+
+/** Whether `r` may be dropped beside `over`: only among rows drawn together,
+ * since the printing rows stay first and the printed ones last. */
+export const canLand = (r: PanelRow, over: PanelRow): boolean => r.index !== over.index && rank(r) === rank(over);
+
+/** The index `r` moves to when dropped just before or `after` the row
+ * `over`; `null` when it may not land there or would not move. */
+export function landing(list: readonly PanelRow[], r: PanelRow, over: PanelRow, after: boolean): number | null {
+  if (!canLand(r, over)) return null;
+  const at = (x: PanelRow) => list.findIndex((y) => y.index === x.index);
+  if (at(over) === at(r) + (after ? -1 : 1)) return null;
+  const to = over.index + (after ? 1 : 0);
+  return to > r.index ? to - 1 : to;
+}
+
+/** The index `r` moves to one place up (-1) or down (1), if it can. */
+export function nudge(list: readonly PanelRow[], r: PanelRow, by: -1 | 1): number | null {
+  const over = list[list.findIndex((y) => y.index === r.index) + by];
+  return over ? landing(list, r, over, by === 1) : null;
 }
 
 /** What the page's parts read of the queue. Absent, no queue is drawn. */

@@ -191,7 +191,7 @@ describe("the queue", () => {
     const library: Library = { projects: [p], loose: [], notes: [] };
     const rows = p.models.map((m) => ({ model: m.path, qty: 1, state: "queued", missing: false }));
     const html = renderToStaticMarkup(
-      <QueuePanel library={library} queue={{ revision: "q", error: null, rows }} trees={(x) => buildTree(x)} folded={new Set()} onFold={() => {}} projectHref={() => "?"} onProject={() => {}} onModel={() => {}} />,
+      <QueuePanel library={library} queue={{ revision: "q", error: null, rows }} trees={(x) => buildTree(x)} projectHref={() => "?"} onProject={() => {}} onModel={() => {}} />,
     );
     const [, held, free] = html.split("data-queue-row=");
     expect(held).toContain("Not ready — measure");

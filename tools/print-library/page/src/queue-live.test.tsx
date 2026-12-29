@@ -65,8 +65,6 @@ describe("the panel's writes across a redraw", () => {
             library={library}
             queue={q}
             trees={(p) => buildTree(p)}
-            folded={new Set()}
-            onFold={() => {}}
             onChange={onChange.fn}
             onRemove={async () => {}}
             onClear={() => {}}
@@ -90,6 +88,62 @@ describe("the panel's writes across a redraw", () => {
     expect(more().disabled).toBe(false);
     act(() => more().click());
     expect(onChange.calls[1]).toEqual([0, { qty: 6 }, "q2"]);
+  });
+});
+
+describe("moving a row", () => {
+  const three = (revision: string, names = ["a", "b", "c"]): Queue => ({ revision, error: null, rows: names.map((n) => ({ model: `misc/${n}`, qty: 1, state: "queued", missing: true })) });
+  const setup = () => {
+    mount();
+    const onChange = held();
+    const draw = (q: Queue) => act(() => root!.render(<QueuePanel library={library} queue={q} trees={(p) => buildTree(p)} onChange={onChange.fn} projectHref={() => "?"} onProject={() => {}} onModel={() => {}} />));
+    const at = (n: string) => container.querySelector<HTMLElement>(`[data-queue-row="misc/${n}"]`)!;
+    const fire = (n: string, type: string, clientY = 0) => {
+      const e = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(e, { clientY, dataTransfer: { setData: () => {} } });
+      act(() => void at(n).dispatchEvent(e));
+      return e;
+    };
+    return { onChange, draw, at, fire };
+  };
+
+  it("drops it where the line shows, naming the queue it was picked up from", async () => {
+    const { onChange, draw, at, fire } = setup();
+    draw(three("q1"));
+    // Nothing is carried: no place to land.
+    expect(fire("c", "dragover").defaultPrevented).toBe(false);
+    fire("a", "dragstart");
+    expect(at("a").className).toContain("carried");
+    // happy-dom lays nothing out: every row is at 0, 0 high.
+    expect(fire("c", "dragover", 5).defaultPrevented).toBe(true);
+    expect(at("c").className).toContain("drop-after");
+    fire("c", "dragover", -5);
+    expect(at("c").className).toContain("drop-before");
+    // A hand edit redraws the queue mid-drag; the write is still refused.
+    draw(three("q2"));
+    fire("c", "drop", 5);
+    expect(onChange.calls).toEqual([[0, { to: 2 }, "q1"]]);
+    expect(container.querySelector(".carried, .drop-before, .drop-after")).toBeNull();
+    await onChange.land();
+  });
+
+  it("moves with the grip's arrow keys, one write at a time, the grip keeping its focus", async () => {
+    const { onChange, draw, at } = setup();
+    draw(three("q1"));
+    const grip = () => at("a").querySelector<HTMLElement>(".grip")!;
+    const press = (key: string) => act(() => void grip().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    grip().focus();
+    press("ArrowUp");
+    expect(onChange.calls).toEqual([]);
+    press("ArrowDown");
+    press("ArrowDown");
+    expect(onChange.calls).toEqual([[0, { to: 1 }, "q1"]]);
+    draw(three("q2", ["b", "a", "c"]));
+    await onChange.land();
+    expect(document.activeElement).toBe(grip());
+    press("ArrowDown");
+    expect(onChange.calls[1]).toEqual([1, { to: 2 }, "q2"]);
+    await onChange.land();
   });
 });
 
