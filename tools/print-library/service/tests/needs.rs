@@ -255,6 +255,38 @@ fn a_null_in_a_need_reads_as_absent() {
 }
 
 #[test]
+fn a_bare_number_or_boolean_in_a_need_reads_as_text() {
+    let lib = Lib::new();
+    let yaml = "version: 1\nneeds:\n  - {id: 5, text: 130}\n  - {id: true, text: true}\n  - {id: n3, kind: 7, text: 1.5}\n  - {id: n4, kind: false}\n  - {id: n5, text: Ticked}\n";
+    fs::write(lib.file("cable-tidy"), yaml).unwrap();
+    let p = lib.project("cable-tidy");
+    assert_eq!(p["tree"]["error"], Value::Null);
+    assert_eq!(
+        p["tree"]["needs"],
+        json!([
+            { "id": "5", "kind": "other", "text": "130", "done": false },
+            { "id": "true", "kind": "other", "text": "true", "done": false },
+            { "id": "n3", "kind": "7", "text": "1.5", "done": false },
+            { "id": "n4", "kind": "false", "text": "", "done": false },
+            { "id": "n5", "kind": "other", "text": "Ticked", "done": false },
+        ])
+    );
+    // A write beside them leaves each a number or a boolean.
+    let was = lib.raw("cable-tidy");
+    assert_eq!(lib.need("PATCH", "cable-tidy", "n5", json!({ "done": true })).0, 200);
+    let now = lib.raw("cable-tidy");
+    for i in 0..4 {
+        assert_eq!(now["needs"][i], was["needs"][i]);
+    }
+    // And such an id names its need.
+    assert_eq!(lib.need("PATCH", "cable-tidy", "5", json!({ "done": true })).0, 200);
+    assert_eq!(lib.need("DELETE", "cable-tidy", "true", json!({})).0, 200);
+    let needs = &lib.project("cable-tidy")["tree"]["needs"];
+    assert_eq!(needs[0], json!({ "id": "5", "kind": "other", "text": "130", "done": true }));
+    assert_eq!(needs[1]["id"], "n3");
+}
+
+#[test]
 fn a_need_a_write_did_not_touch_goes_back_as_it_was() {
     let lib = Lib::new();
     let yaml = "version: 1\nneeds:\n  - {id: n1, kind: supply, supply: s9}\n  - {kind: test, id: n2, text: null, done: null, model: a/b}\n  - {id: n3, text: By hand}\n  - {id: n4, text: Ticked}\n";

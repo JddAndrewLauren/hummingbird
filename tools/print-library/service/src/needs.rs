@@ -15,7 +15,8 @@
 //! kept with every key it has, listed by the scan, and refused as a target
 //! here: a tool that does not know what a kind means must not change it.
 //! A need is held as the mapping it was read as ([`Need`]), so one that a
-//! write did not touch goes back key for key; a null reads as absent.
+//! write did not touch goes back key for key; a null reads as absent, and a
+//! bare number or boolean as text.
 //!
 //! **A need is named by where it sits and its id** ([`Target`]), so two
 //! needs in different places may share an id. That is why a move
@@ -70,7 +71,14 @@ impl<'de> Deserialize<'de> for Need {
             done: Option<bool>,
         }
         let map = Mapping::deserialize(d)?;
-        Known::deserialize(Value::Mapping(map.clone())).map_err(D::Error::custom)?;
+        // A bare number or boolean is text here, and stays what it is in `map`.
+        let mut read = map.clone();
+        for key in ["id", "kind", "text"] {
+            if let Some(text) = read.get(key).and_then(supplies::scalar) {
+                read.insert(key.into(), text.into());
+            }
+        }
+        Known::deserialize(Value::Mapping(read)).map_err(D::Error::custom)?;
         Ok(Need(map))
     }
 }
@@ -97,19 +105,19 @@ impl Need {
         self.0.insert(key.into(), value);
     }
 
-    fn str(&self, key: &str) -> Option<&str> {
-        self.0.get(key).and_then(Value::as_str)
+    fn str(&self, key: &str) -> Option<String> {
+        self.0.get(key).and_then(supplies::scalar)
     }
 
-    pub fn id(&self) -> &str {
+    pub fn id(&self) -> String {
         self.str("id").unwrap_or_default()
     }
 
-    pub fn kind(&self) -> &str {
-        self.str("kind").unwrap_or(OTHER)
+    pub fn kind(&self) -> String {
+        self.str("kind").unwrap_or_else(|| OTHER.into())
     }
 
-    pub fn text(&self) -> &str {
+    pub fn text(&self) -> String {
         self.str("text").unwrap_or_default()
     }
 
@@ -119,7 +127,7 @@ impl Need {
 
     /// The id of the supply it names, if any.
     pub fn supply(&self) -> Option<String> {
-        self.0.get("supply").and_then(supplies::scalar)
+        self.str("supply")
     }
 }
 
@@ -139,7 +147,7 @@ pub struct NeedView {
 pub fn view(needs: &[Need]) -> Vec<NeedView> {
     needs
         .iter()
-        .map(|n| NeedView { id: n.id().into(), kind: n.kind().into(), text: n.text().into(), done: n.done(), supply: n.supply().filter(|_| n.kind() == SUPPLY) })
+        .map(|n| NeedView { id: n.id(), kind: n.kind(), text: n.text(), done: n.done(), supply: n.supply().filter(|_| n.kind() == SUPPLY) })
         .collect()
 }
 
@@ -263,7 +271,7 @@ fn position(needs: &[Need], id: &str, kinds: &[&str]) -> Result<usize, WriteErro
     if needs[i].kind() == SUPPLY && !kinds.contains(&SUPPLY) {
         return Err(WriteError::Invalid("a need for a supply is met by its supply; change that".into()));
     }
-    if !kinds.contains(&needs[i].kind()) {
+    if !kinds.contains(&needs[i].kind().as_str()) {
         return Err(WriteError::Invalid(format!("a need of kind `{}` cannot be changed by this version", needs[i].kind())));
     }
     Ok(i)

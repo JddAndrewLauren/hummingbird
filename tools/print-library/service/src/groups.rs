@@ -775,8 +775,8 @@ fn check_group(file: &LibraryFile, id: Option<&str>) -> Result<Option<String>, W
 /// A fresh id: `prefix` and six base-36 characters, used by no group,
 /// wanted model or need in the file.
 pub fn new_id(file: &LibraryFile, prefix: char) -> String {
-    let taken: HashSet<&str> =
-        file.groups.iter().map(|g| g.id.as_str()).chain(file.wanted.iter().map(|w| w.id.as_str())).chain(file.all_needs().map(|n| n.id())).collect();
+    let taken: HashSet<String> =
+        file.groups.iter().map(|g| g.id.clone()).chain(file.wanted.iter().map(|w| w.id.clone())).chain(file.all_needs().map(Need::id)).collect();
     fresh_id(prefix, |id| taken.contains(id))
 }
 
