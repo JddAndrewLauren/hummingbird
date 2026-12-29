@@ -413,3 +413,30 @@ textarea.ed-field.commit-message { margin: 0; min-height: 4.5em; box-shadow: non
 textarea.ed-field.commit-message:focus { box-shadow: var(--ring-focus); }
 .commit-card .notice { display: flex; align-items: center; gap: var(--space-3); margin: 0; }
 .commit-id { font: var(--weight-bold) 12px/1 var(--font-mono); color: var(--text-brand); }
+
+/* --- the download inbox -------------------------------------------------- */
+.inbox { display: grid; gap: var(--space-5); padding-bottom: var(--space-10); }
+.inbox .notice { margin: 0; }
+.inbox .notice a, .inbox-more a { font-weight: var(--weight-semibold); color: var(--text-link); }
+.inbox .notice a:hover, .inbox-more a:hover { color: var(--text-link-hover); }
+.inbox-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: var(--space-6); align-items: start; }
+.inbox-card { overflow: hidden; min-width: 0; }
+.inbox-card .thumb { aspect-ratio: 4 / 3; }
+.inbox-card .thumb img, .thumb[data-preview="picture"] img { position: absolute; inset: 0; }
+.inbox-card .info { padding: var(--space-5); display: grid; gap: 6px; border-top: 1px solid var(--border-subtle); min-width: 0; }
+.inbox-card .name { font: var(--type-h3); overflow-wrap: anywhere; }
+.inbox-card .by { font: var(--type-body-sm); color: var(--text-secondary); overflow-wrap: anywhere; }
+.inbox-card .by.file { color: var(--text-muted); }
+.inbox-acts { display: flex; align-items: center; gap: var(--space-3); padding-top: var(--space-2); }
+.inbox-acts .btn.quiet { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-secondary); }
+.inbox-acts .btn.quiet:not([disabled]):hover { background: var(--surface-quiet); color: var(--text-primary); transform: none; }
+.inbox-acts .iconbtn svg { transition: transform var(--dur-fast) var(--ease-flit); }
+.inbox-acts .iconbtn.open svg { transform: rotate(180deg); }
+.inbox-more { display: grid; gap: var(--space-4); padding-top: var(--space-3); font: var(--type-body-sm); }
+.inbox-more label { display: grid; gap: var(--space-2); min-width: 0; }
+.inbox-more input, .inbox-more select { width: 100%; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border-default); border-radius: var(--radius-control);
+  background: var(--surface-card); color: var(--text-primary); font: var(--type-body-sm); }
+.inbox-more input:focus-visible, .inbox-more select:focus-visible { outline: none; border-color: var(--accent); box-shadow: var(--ring-focus); }
+/* The one row is the stage's height, so a tall picture shrinks to fit. */
+.viewer .nopreview { grid-template-rows: minmax(0, 1fr); }
+.viewer .nopreview img { max-width: 100%; max-height: 100%; object-fit: contain; }

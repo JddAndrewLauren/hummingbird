@@ -44,6 +44,7 @@ impl Bench {
             models: root.join("synced"),
             port: None,
             project_template: None,
+            inbox: None,
         }
         .check()
         .unwrap();

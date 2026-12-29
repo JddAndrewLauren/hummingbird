@@ -47,7 +47,7 @@ impl Lib {
         git(dir.path(), &["init", "-q", "--bare", remote.to_str().unwrap()]);
         git(&built.main_clone, &["remote", "add", "origin", remote.to_str().unwrap()]);
         git(&built.main_clone, &["push", "-q", "origin", "main"]);
-        let site = Site { main_clone: built.main_clone, models: built.models, page: dir.path().join("no-page"), port: 4926, template: built.project_template, ledger: built.ledger };
+        let site = Site { main_clone: built.main_clone, checkouts: built.checkouts, models: built.models, page: dir.path().join("no-page"), port: 4926, template: built.project_template, ledger: built.ledger, inbox: Some(built.inbox) };
         Lib { dir, site }
     }
 

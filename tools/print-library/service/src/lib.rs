@@ -14,7 +14,8 @@
 //! write-up, [`new_project`] starts a project from the notebook's template,
 //! and both, with the reader's raw editor, go through [`files`]' safe-write
 //! rule. Since #934 the page commits what it wrote ([`commit`]), never
-//! pushing. Nothing here ever calls hummingbird's authority.
+//! pushing. [`inbox`] files downloaded models into the library.
+//! Nothing here ever calls hummingbird's authority.
 
 pub mod autogather;
 pub mod commit;
@@ -24,6 +25,7 @@ pub mod files;
 pub mod fixture;
 pub mod gather;
 pub mod groups;
+pub mod inbox;
 pub mod models;
 pub mod moves;
 pub mod new_project;
