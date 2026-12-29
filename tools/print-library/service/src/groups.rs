@@ -66,6 +66,7 @@ use serde_yaml_ng::Value;
 use crate::files::{self, BothError, Prepared, Torn};
 use crate::moves;
 use crate::needs::{self, Need, NeedView};
+use crate::queue;
 use crate::supplies;
 
 /// The file's name in a project's folder.
@@ -436,6 +437,8 @@ pub enum WriteError {
     NoNeed(String),
     /// `supplies.yaml` refused its part of the write (#954).
     Supplies(supplies::WriteError),
+    /// `queue.yaml` refused its part of the write (#955).
+    Queue(queue::WriteError),
     /// The request itself is wrong.
     Invalid(String),
     Io(io::Error),
@@ -453,6 +456,7 @@ impl std::fmt::Display for WriteError {
             WriteError::NoNeed(id) => write!(f, "no need `{id}` there"),
             WriteError::Invalid(m) => write!(f, "{m}"),
             WriteError::Supplies(e) => e.fmt(f),
+            WriteError::Queue(e) => e.fmt(f),
             WriteError::Io(e) => write!(f, "writing {FILE}: {e}"),
             WriteError::Torn(t) => write!(f, "not saved, and not undone: {t}"),
         }
@@ -468,6 +472,12 @@ impl From<io::Error> for WriteError {
 impl From<supplies::WriteError> for WriteError {
     fn from(e: supplies::WriteError) -> Self {
         WriteError::Supplies(e)
+    }
+}
+
+impl From<queue::WriteError> for WriteError {
+    fn from(e: queue::WriteError) -> Self {
+        WriteError::Queue(e)
     }
 }
 

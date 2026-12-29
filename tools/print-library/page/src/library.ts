@@ -9,7 +9,8 @@
 // `starred` and `archived` (`Flags`); the scan returns archived things,
 // marked, and `flags.ts` decides what hiding them means. Since #953 all
 // three carry their own needs, and `needs.ts` decides what those hold up;
-// since #954 the scan carries the supplies some of them name.
+// since #954 the scan carries the supplies some of them name, and since
+// #955 a need can name a model to test print first (`test-prints.ts`).
 
 /** Star and archive (#932). Absent reads as `false`. */
 export interface Flags {
@@ -21,8 +22,8 @@ export interface Flags {
 export interface Need {
   /** Unique where the need sits, not across the file. */
   id: string;
-  /** `other` is free-form, `supply` waits on a supply (#954); any other
-   * kind is shown, never changed. */
+  /** `other` is free-form, `supply` waits on a supply (#954), `test` on a
+   * test print passing (#955); any other kind is shown, never changed. */
   kind: string;
   text: string;
   done: boolean;
@@ -31,6 +32,13 @@ export interface Need {
   supply?: string;
   /** Kind `supply`, once joined: the supply, `null` when it is not there. */
   item?: Supply | null;
+  /** Kind `test`: the stem of the model to print first. */
+  model?: string;
+  /** Kind `test`, once failed: the prints judged, by a queue row's `print`. */
+  failed?: string[];
+  /** Kind `test`, once joined (`joinTests`): the model, `null` when its file
+   * is gone. */
+  piece?: Model | null;
 }
 
 /** A material or part being waited for (#954), shared by every project. */
@@ -85,6 +93,8 @@ export interface Model extends Flags {
   group: string | null;
   /** Its own needs, met ones included (#953). Absent reads as none. */
   needs?: Need[];
+  /** A live test need names it (#955), once joined (`joinTests`). */
+  testPiece?: boolean;
 }
 
 /** One group in a project's `library.yaml` (#929). Its `archived` is its

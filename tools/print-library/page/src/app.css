@@ -477,6 +477,21 @@ input.ed-field.need-text { letter-spacing: normal; }
 .supply-offers { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .supply-offers .hb-meta { flex-basis: 100%; }
 
+/* --- test prints (#955): a need's model, stage and verdict, and the same
+   question on its queue row. --- */
+.test-need { flex: 1; min-width: 0; display: grid; gap: var(--space-2); justify-items: start; }
+.test-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); min-width: 0; padding-left: 6px; }
+.test-line .need-text { flex: 0 1 auto; font: var(--type-body); line-height: 30px; }
+.test-checks { margin: 0; padding: 2px 6px; font: var(--type-body-sm); color: var(--text-secondary); overflow-wrap: anywhere; }
+input.ed-field.test-checks { width: 100%; letter-spacing: normal; }
+.as-link { padding: 0; border: 0; background: none; font: inherit; font-weight: var(--weight-semibold); color: var(--text-link); text-align: left; cursor: pointer; }
+.as-link:hover { color: var(--text-link-hover); }
+.as-link:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--ring-focus); }
+.verdict { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); }
+.field select { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: var(--type-body); color: var(--text-primary); }
+.q-ask { grid-column: 2 / -1; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding-top: var(--space-2); font: var(--type-body-sm); color: var(--text-primary); }
+.q-ask > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+
 /* --- the download inbox -------------------------------------------------- */
 .inbox { display: grid; gap: var(--space-5); padding-bottom: var(--space-10); }
 .inbox .notice { margin: 0; }

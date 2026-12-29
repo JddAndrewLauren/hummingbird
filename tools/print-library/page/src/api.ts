@@ -8,6 +8,7 @@
 // move (#930) can write two projects' files, and answers both.
 import type { Project, Supplies } from "./library";
 import type { Thing } from "./move";
+import type { Queue } from "./queue";
 import type { Kind } from "./tree";
 
 export class WriteRefused extends Error {
@@ -34,6 +35,8 @@ export interface Written {
    * after it, and the revision it left `supplies.yaml` at. */
   supplies?: Supplies;
   supplies_revision?: string;
+  /** Only when a test print was failed (#955): the queue as read just after. */
+  queue?: Queue;
 }
 
 async function send<T = Written>(method: "POST" | "PATCH" | "DELETE", url: string, body: object): Promise<T> {
@@ -101,6 +104,17 @@ export type SupplyChoice = { id: string } | { name: string; needs_drying: boolea
 export function addSupplyNeed(project: Project, target: FlagTarget, choice: SupplyChoice, revision: string, suppliesRevision: string): Promise<Written> {
   const supply = "id" in choice ? choice : { ...choice, revision: suppliesRevision };
   return send("POST", `${base(project)}/needs`, { revision, ...target, supply });
+}
+
+/** Adds a test print (#955): `model`, a stem, is printed and judged first. */
+export function addTestNeed(project: Project, target: FlagTarget, model: string, text: string, revision: string): Promise<Written> {
+  return send("POST", `${base(project)}/needs`, { revision, ...target, test: model, text });
+}
+
+/** Says a test print failed: the prints in the queue at `queueRevision` are
+ * judged, and never asked about again. */
+export function failNeed(project: Project, target: FlagTarget, id: string, revision: string, queueRevision: string): Promise<Written> {
+  return send("POST", `${needUrl(project, id)}/fail`, { revision, ...target, queue: queueRevision });
 }
 
 /** An absent field is left alone. */

@@ -1,0 +1,5 @@
+# Waits on one test print and nothing else (#955): the slot test is printed
+# and tried first, and the project is ready to print once it passed.
+version: 1
+needs:
+  - { id: n4st08, kind: test, model: projects/shelf-bracket/slot-test, text: Fits the rail without wobbling, done: false }

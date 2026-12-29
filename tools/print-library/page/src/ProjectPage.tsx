@@ -49,6 +49,7 @@ import type { Missing, Model, Project, Wanted } from "./library";
 import { ModelGrid } from "./ModelCard";
 import { NeedsList, type NeedWrites } from "./NeedsList";
 import { inherited, needsBelow, ownNeeds } from "./needs";
+import { testable } from "./test-prints";
 import { canMove, groupThing, modelThing, wantedThing, type Thing } from "./move";
 import { QueueAll } from "./QueueButton";
 import { Outline } from "./Outline";
@@ -202,7 +203,7 @@ export function ProjectPage({ project: p, homeHref, onHome, modelHref, onModel, 
           ) : (
             <WriteupHead project={p} readHref={readHref} onRead={onRead} acts={actsOf(onFlag, "project", {}, p.tree)} extra={<QueueAll tree={tree} node={node} />} onEdit={onEditWriteup} />
           )}
-          <NeedsList key={node.id ?? ""} needs={node.needs} inherited={inherited(node)} revision={p.tree.revision} writes={needWrites?.(node.id === null ? {} : { group: node.id })} />
+          <NeedsList key={node.id ?? ""} needs={node.needs} inherited={inherited(node)} revision={p.tree.revision} writes={needWrites?.(node.id === null ? {} : { group: node.id })} testable={testable(tree, p)} onModel={onModel} />
           <Level tree={tree} node={node} hrefOf={hrefOf} onOpen={openNode} modelHref={modelHref} onModel={onModel} onFlag={onFlag} project={p} drag={drag} onPickMove={pickMove} />
         </div>
       </div>

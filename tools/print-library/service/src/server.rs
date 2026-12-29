@@ -61,7 +61,12 @@
 //!     group? | model?, text?, done?}` changes one and `DELETE` of the same
 //!     path `{revision, group? | model?}` removes it. 404 for a need that is
 //!     not there, 422 for an empty text, a kind this version does not know,
-//!     or a change to a need for a supply, which can only be removed.
+//!     or a change to a need for a supply, which can only be removed. With
+//!     `test` (a printable model's stem, `text` then optional) the need is a
+//!     test print (#955): `done: true` says it passed, and `POST
+//!     /api/projects/<id>/needs/<need>/fail` `{revision, queue, group? |
+//!     model?}` that it failed, `queue` being `queue.yaml`'s revision; that
+//!     answer gains `queue`, read afresh.
 //!
 //!   409 when the file changed on disk since that revision, or cannot be
 //!   read (nothing is written either way: the page reloads); 404 for a
@@ -334,6 +339,10 @@ fn touched(method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
     let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
     if method == "POST" && !v["supply"]["name"].is_null() {
         files.push((supplies::FILE.to_string(), "Changed the supplies".to_string()));
+    }
+    // Failing a test print can name its print in the queue (#955).
+    if path.ends_with("/fail") {
+        files.push((queue::FILE.to_string(), "Changed the print queue".to_string()));
     }
     files
 }
@@ -632,6 +641,12 @@ struct Targeted<T> {
 #[derive(serde::Deserialize)]
 struct NoChange {}
 
+/// Failing a test print names the queue its prints were read from.
+#[derive(serde::Deserialize)]
+struct Failing {
+    queue: String,
+}
+
 /// The group writes, `rest` being the path after `/api/projects/`.
 fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
     let parts: Vec<&str> = rest.split('/').collect();
@@ -643,7 +658,8 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         ("POST", [_, "needs"]) => "need",
         ("PATCH", [_, "needs", _]) => "need patch",
         ("DELETE", [_, "needs", _]) => "need removal",
-        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"] | [_, "flags"] | [_, "needs"] | [_, "needs", _]) => return Reply::text(405, "method not allowed"),
+        ("POST", [_, "needs", _, "fail"]) => "need failure",
+        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"] | [_, "flags"] | [_, "needs"] | [_, "needs", _] | [_, "needs", _, "fail"]) => return Reply::text(405, "method not allowed"),
         _ => return Reply::text(404, "no such route"),
     };
     let Some(id) = percent_decode(parts[0]).filter(|id| scan::is_project_id(id)) else {
@@ -690,17 +706,22 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         }),
         "need" => targeted::<needs::NewNeed>(body).and_then(|(rev, target, new)| {
             let stems = stems()?;
-            Ok(needs::add(&site.main_clone, &dir, &rev, &target, &new, &stems).map(|added| {
+            Ok(needs::add(&site.main_clone, &site.models, &dir, &rev, &target, &new, &stems).map(|added| {
                 supplies_left = added.supplies;
                 made(added.need)
             }))
         }),
-        "need patch" | "need removal" => {
+        "need patch" | "need removal" | "need failure" => {
             let Some(need) = percent_decode(parts[2]) else { return Reply::text(404, "no such need") };
             if route == "need patch" {
                 targeted::<needs::NeedPatch>(body).and_then(|(rev, target, patch)| {
                     let stems = stems()?;
                     Ok(needs::update(&dir, &rev, &target, &need, patch, &stems).map(plain))
+                })
+            } else if route == "need failure" {
+                targeted::<Failing>(body).and_then(|(rev, target, f)| {
+                    let stems = stems()?;
+                    Ok(needs::fail(&site.main_clone, &dir, &rev, &target, &need, &f.queue, &stems).map(plain))
                 })
             } else {
                 targeted::<NoChange>(body).and_then(|(rev, target, _)| {
@@ -733,7 +754,13 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
                 json["supplies"] = json!(supplies::read(&site.main_clone));
                 json["supplies_revision"] = left.into();
             }
-            Reply { status: if matches!(route, "patch" | "flags" | "need patch" | "need removal") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
+            if route == "need failure" {
+                match queue::read(&site.main_clone, &site.models) {
+                    Ok(q) => json["queue"] = json!(q),
+                    Err(e) => return Reply::text(500, &format!("reading {}: {e}", queue::FILE)),
+                }
+            }
+            Reply { status: if matches!(route, "patch" | "flags" | "need patch" | "need removal" | "need failure") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
         }
         Ok(None) => Reply::text(404, "no such project"),
         Err(e) => Reply::text(500, &format!("scan failed: {e}")),
@@ -759,6 +786,15 @@ fn supply_status(e: &supplies::WriteError) -> u16 {
         supplies::WriteError::NoSupply(_) => 404,
         supplies::WriteError::Invalid(_) => 422,
         supplies::WriteError::Io(_) => 500,
+    }
+}
+
+fn queue_status(e: &queue::WriteError) -> u16 {
+    match e {
+        queue::WriteError::Stale | queue::WriteError::Broken(_) => 409,
+        queue::WriteError::NoRow(_) => 404,
+        queue::WriteError::Invalid(_) => 422,
+        queue::WriteError::Io(_) => 500,
     }
 }
 
@@ -797,6 +833,7 @@ fn write_status(e: &groups::WriteError) -> u16 {
         groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) | groups::WriteError::NoNeed(_) => 404,
         groups::WriteError::Invalid(_) => 422,
         groups::WriteError::Supplies(e) => supply_status(e),
+        groups::WriteError::Queue(e) => queue_status(e),
         groups::WriteError::Io(_) | groups::WriteError::Torn(_) => 500,
     }
 }
@@ -849,15 +886,7 @@ fn queue_route(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
     let status = match done {
         Err(reply) => return reply,
         Ok((status, Ok(()))) => status,
-        Ok((_, Err(e))) => {
-            let status = match e {
-                queue::WriteError::Stale | queue::WriteError::Broken(_) => 409,
-                queue::WriteError::NoRow(_) => 404,
-                queue::WriteError::Invalid(_) => 422,
-                queue::WriteError::Io(_) => 500,
-            };
-            return Reply::text(status, &e.to_string());
-        }
+        Ok((_, Err(e))) => return Reply::text(queue_status(&e), &e.to_string()),
     };
     match queue::read(main, models) {
         Ok(q) => Reply { status, content_type: "application/json", body: serde_json::json!({ "queue": q }).to_string().into_bytes() },
