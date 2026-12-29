@@ -37,7 +37,8 @@
 //!   [`document`].
 //! - The group writes (#929), each a JSON body naming the `revision` of the
 //!   project's `library.yaml` it was based on (`tree.revision` in the scan),
-//!   each answering `{"project": <the project, scanned afresh>}` plus the
+//!   each answering `{"project": <the project, scanned afresh>, "revision":
+//!   <the one the write itself left>}` plus the
 //!   new `id` when one was made. The rules are `crate::groups`'s:
 //!   - `POST /api/projects/<id>/groups` `{revision, name, kind, parent?, note?}`;
 //!   - `PATCH /api/projects/<id>/groups/<group>` `{revision, name?, note?,
