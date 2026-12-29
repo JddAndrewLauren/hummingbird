@@ -8,11 +8,12 @@
 //   comes near the screen (`observeThumb`), so a long page draws lazily.
 // - **One live viewer**, made when the sheet opens and disposed of when it
 //   closes (`mountViewer`), with orbit and zoom.
-// - Each file is fetched and parsed once per page load (`geometry`), and the
-//   size readout is its bounding box in the file's own units, which for a
+// - Each version of a file (`rev`, from `previewRev`) is fetched and parsed
+//   once per page load (`geometry`); a re-export at the same path replaces
+//   the old version. The size readout is its bounding box in the file's own units, which for a
 //   print are millimetres.
 //
-// Nothing here is unit-tested: it needs WebGL. The rig's Agent UI Checks
+// Only `geometry` is unit-tested: the rest needs WebGL. The rig's Agent UI Checks
 // cover it.
 import {
   DirectionalLight,
@@ -42,13 +43,19 @@ interface Parsed {
   size: Size;
 }
 
-const parsed = new Map<string, Promise<Parsed>>();
+/** What was made from one version of a file. */
+interface Versioned<T> {
+  rev: string;
+  value: Promise<T>;
+}
 
-/** The STL at repo-relative `path`, parsed once, centred, Y-up. */
-export function geometry(path: string): Promise<Parsed> {
+const parsed = new Map<string, Versioned<Parsed>>();
+
+/** The STL at repo-relative `path`, parsed once per `rev`, centred, Y-up. */
+export function geometry(path: string, rev: string): Promise<Parsed> {
   let p = parsed.get(path);
-  if (!p) {
-    p = fetch(fileUrl(path))
+  if (p?.rev !== rev) {
+    const value = fetch(fileUrl(path))
       .then((r) => {
         if (!r.ok) throw new Error(`the file route answered ${r.status}`);
         return r.arrayBuffer();
@@ -64,9 +71,10 @@ export function geometry(path: string): Promise<Parsed> {
         g.computeBoundingSphere();
         return { geometry: g, size };
       });
+    p = { rev, value };
     parsed.set(path, p);
   }
-  return p;
+  return p.value;
 }
 
 function stage(g: BufferGeometry): { scene: Scene; camera: PerspectiveCamera } {
@@ -88,16 +96,16 @@ function stage(g: BufferGeometry): { scene: Scene; camera: PerspectiveCamera } {
 const THUMB_PX = 360;
 let thumbRenderer: WebGLRenderer | null = null;
 let queue: Promise<unknown> = Promise.resolve();
-const thumbs = new Map<string, Promise<string | null>>();
+const thumbs = new Map<string, Versioned<string | null>>();
 
 /** A PNG data URL of the STL at `path`; `null` when it could not be drawn. */
-export function thumbnail(path: string): Promise<string | null> {
+export function thumbnail(path: string, rev: string): Promise<string | null> {
   let t = thumbs.get(path);
-  if (!t) {
-    t = new Promise<string | null>((resolve) => {
+  if (t?.rev !== rev) {
+    const value = new Promise<string | null>((resolve) => {
       queue = queue.then(async () => {
         try {
-          const { geometry: g } = await geometry(path);
+          const { geometry: g } = await geometry(path, rev);
           thumbRenderer ??= new WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
           thumbRenderer.setSize(THUMB_PX, THUMB_PX, false);
           const { scene, camera } = stage(g);
@@ -109,9 +117,10 @@ export function thumbnail(path: string): Promise<string | null> {
         }
       });
     });
+    t = { rev, value };
     thumbs.set(path, t);
   }
-  return t;
+  return t.value;
 }
 
 let observer: IntersectionObserver | null = null;
@@ -145,10 +154,10 @@ export function observeThumb(el: Element, draw: () => void): () => void {
  * Draws the STL at `path` into `el` with orbit and zoom, and reports its
  * size. Returns the disposer; call it when the sheet closes.
  */
-export function mountViewer(el: HTMLElement, path: string, onSize: (size: Size) => void, onError: (message: string) => void): () => void {
+export function mountViewer(el: HTMLElement, path: string, rev: string, onSize: (size: Size) => void, onError: (message: string) => void): () => void {
   let dispose = () => {};
   let gone = false;
-  geometry(path).then(
+  geometry(path, rev).then(
     ({ geometry: g, size }) => {
       if (gone) return;
       const renderer = new WebGLRenderer({ antialias: true, alpha: true });

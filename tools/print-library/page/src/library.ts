@@ -157,7 +157,8 @@ export function fileUrl(path: string): string {
 /** The picture inside the model's 3MF, if it has a 3MF (which may carry none). */
 export function pictureUrl(model: Model): string | null {
   const file = model.formats.find((f) => f.ext === "3mf");
-  return file ? "/api/picture/" + file.path.split("/").map(encodeURIComponent).join("/") : null;
+  // The version in the address: a 3MF saved again keeps its path.
+  return file ? `/api/picture/${file.path.split("/").map(encodeURIComponent).join("/")}?r=${file.modified}-${file.size}` : null;
 }
 
 /** Where a model sits: its project, or `null` for a loose folder. */
@@ -181,4 +182,10 @@ export function findModel(library: Library, path: string): Found | null {
 /** The formats a model has, as its card says them: `STL · 3MF`. */
 export function formatList(model: Model): string {
   return model.formats.map((f) => f.ext.toUpperCase()).join(" · ");
+}
+
+/** Which version of its STL a model's preview shows: a re-export keeps the path and changes this. */
+export function previewRev(model: Model): string {
+  const file = model.formats.find((f) => f.path === model.preview);
+  return file ? `${file.modified}-${file.size}` : "";
 }

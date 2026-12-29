@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use print_library::autogather;
 use print_library::commit;
 use print_library::config::{self, Config};
 use print_library::fixture;
@@ -29,6 +30,8 @@ const USAGE: &str = "usage:
             model folder. A dry run unless --copy is given.
   serve     serve the page on http://127.0.0.1:<port>/ over the notebook the
             config names. The port is --port, else the config's, else 4925.
+            While it runs it also gathers: once at start, then whenever a
+            model file is made or changed in a checkout.
   demo      serve the page over a fresh copy of the invented fixture library
             (never the real notebook), on --port or 4926.";
 
@@ -95,7 +98,10 @@ fn run(args: &[String]) -> Result<(), String> {
             let mode = if flags.copy { Mode::Copy } else { Mode::DryRun };
             let report = gather(&config, mode).map_err(|e| e.to_string())?;
             println!("{report}");
-            Ok(())
+            match report.failed.len() {
+                0 => Ok(()),
+                n => Err(format!("{n} could not be copied; see \"Failed\" above")),
+            }
         }
         "serve" => {
             let path = config::locate(flags.config).map_err(|e| e.to_string())?;
@@ -103,6 +109,8 @@ fn run(args: &[String]) -> Result<(), String> {
             let port = flags.port.or(config.port).unwrap_or(DEFAULT_PORT);
             // The commit's ledger (#934) sits beside the config, outside the notebook.
             let ledger = path.parent().unwrap_or(std::path::Path::new(".")).join(commit::LEDGER_FILE);
+            // Held until the server ends; `demo` has no checkouts to gather.
+            let _auto = autogather::start(config.clone()).map_err(|e| format!("watching the checkouts: {e}"))?;
             serve(Site { main_clone: config.main_clone, models: config.models, page, port, template: config.project_template, ledger, inbox: config.inbox })
         }
         _ => {

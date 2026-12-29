@@ -3,7 +3,7 @@
 // shows the picture its 3MF carries, else says so, with the formats it has.
 import { Box } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { formatList, pictureUrl, type Model } from "./library";
+import { formatList, pictureUrl, previewRev, type Model } from "./library";
 import { Picture } from "./Picture";
 import { observeThumb, thumbnail } from "./preview";
 
@@ -11,17 +11,18 @@ export function Thumb({ model, more }: { model: Model; more?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [src, setSrc] = useState<string | null>(null);
   const preview = model.preview;
+  const rev = previewRev(model);
   useEffect(() => {
     if (!preview || !ref.current) return;
     let live = true;
     const undo = observeThumb(ref.current, () => {
-      thumbnail(preview).then((url) => live && setSrc(url));
+      thumbnail(preview, rev).then((url) => live && setSrc(url));
     });
     return () => {
       live = false;
       undo();
     };
-  }, [preview]);
+  }, [preview, rev]);
 
   if (!preview) {
     const picture = pictureUrl(model);

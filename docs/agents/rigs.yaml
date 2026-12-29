@@ -67,7 +67,7 @@ rigs:
     needs:
       - env:Mac
       - "[device] the operator's own ~/.config/print-library/config.toml naming the real paths (tools/print-library/README.md); none are in this repo"
-      - "[live] the operator's private notebook and synced model folder: the page writes its files and commits to its main clone (never pushes), and nothing from it may land in a commit, issue, PR or screenshot"
+      - "[live] the operator's private notebook and synced model folder: the page writes its files and commits to its main clone (never pushes), starting it gathers model files from every checkout into the synced folder, and nothing from it may land in a commit, issue, PR or screenshot"
     agent: false
     exclusive: true
     ports: { PRINT_LIBRARY_LIVE_PORT: 4927 }

@@ -8,7 +8,7 @@
 import { Box, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ago, bytes, dims } from "./format";
-import { fileUrl, formatList, pictureUrl, type Model, type Project } from "./library";
+import { fileUrl, formatList, pictureUrl, previewRev, type Model, type Project } from "./library";
 import { Picture } from "./Picture";
 import { mountViewer, type Size } from "./preview";
 import { QueueButton } from "./QueueButton";
@@ -27,12 +27,13 @@ export function Viewer({ model, project, now, onClose, actions }: ViewerProps) {
   const [size, setSize] = useState<Size | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const rev = previewRev(model);
   useEffect(() => {
     setSize(null);
     setError(null);
     if (!model.preview || !stageRef.current) return;
-    return mountViewer(stageRef.current, model.preview, setSize, setError);
-  }, [model.preview]);
+    return mountViewer(stageRef.current, model.preview, rev, setSize, setError);
+  }, [model.preview, rev]);
 
   useEffect(() => {
     // Escape inside the Move picker closes the picker, not this.
