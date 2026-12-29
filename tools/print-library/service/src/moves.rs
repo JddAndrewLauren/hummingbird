@@ -15,7 +15,7 @@
 //! **Across projects** a model's entry, or a group with everything below it
 //! (its descendants, the entries placed in any of them, its wanted models),
 //! leaves the source file and joins the destination's, keeping its flags,
-//! notes and unknown keys. An id the destination already uses is replaced by
+//! notes, needs (#953) and unknown keys. An id the destination already uses is replaced by
 //! a fresh one ([`groups::new_id`]), and the answer says which ([`Moved::ids`]).
 //!
 //! **Refused**: a group into itself or anything below it, anything into the
@@ -446,7 +446,7 @@ fn move_wanted_across(from: &mut LibraryFile, to: &mut LibraryFile, id: &str, de
 }
 
 fn entry_for(model: &str, group: Option<&str>) -> ModelEntry {
-    ModelEntry { path: model.to_string(), group: group.map(str::to_string), name: None, note: None, starred: false, archived: false, extra: BTreeMap::new() }
+    ModelEntry { path: model.to_string(), group: group.map(str::to_string), name: None, note: None, starred: false, archived: false, needs: Vec::new(), extra: BTreeMap::new() }
 }
 
 /// One file to write: its project's folder, the new text, and the bytes it

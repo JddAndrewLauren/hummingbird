@@ -26,6 +26,7 @@ pub mod gather;
 pub mod groups;
 pub mod models;
 pub mod moves;
+pub mod needs;
 pub mod new_project;
 pub mod queue;
 pub mod scan;
