@@ -19,6 +19,10 @@ models_modified = "2026-12-10"
 [projects.drawer-labels]
 committed = "2026-07-01"
 
+[projects.shelf-bracket]
+committed = "2026-08-12"
+models_modified = "2026-08-12"
+
 [projects.tool-wall]
 committed = "2026-08-30"
 models_modified = "2026-08-30"

@@ -19,6 +19,12 @@
 //! add may name several models (a group's "Queue all"); each is added once,
 //! and one that cannot be added refuses the whole request.
 //!
+//! **Prints.** A row that becomes printed is given a fresh `print` id, and
+//! loses it when it goes back to another state, so the same row printed
+//! again is another print. A test print's verdict (#955, `crate::needs`)
+//! names prints by it. A row printed by hand has none until a verdict needs
+//! one ([`judge`]). The id means nothing else, and is no state.
+//!
 //! **A row whose model file is gone** is kept, written back as it was, and
 //! reported as `missing`. Keys this version does not know are kept.
 //!
@@ -38,8 +44,10 @@ use std::path::{Component, Path};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
-use crate::groups::revision;
+use crate::files::Prepared;
+use crate::groups::{fresh_id, revision};
 use crate::models::is_model;
+use crate::supplies;
 
 /// The file's name at the main clone's root.
 pub const FILE: &str = "queue.yaml";
@@ -49,6 +57,13 @@ pub const VERSION: u32 = 1;
 
 /// A row's states, in the order the page cycles them.
 pub const STATES: &[&str] = &["queued", "printing", "printed"];
+
+/// The state a print is judged in.
+const PRINTED: &str = "printed";
+
+/// The row key holding its print's id, read tolerantly like any other key
+/// this file does not require.
+const PRINT: &str = "print";
 
 /// The largest quantity a row takes.
 pub const MAX_QTY: u32 = 999;
@@ -89,6 +104,18 @@ pub struct Row {
     pub extra: BTreeMap<String, Value>,
 }
 
+impl Row {
+    /// The id of the print this row stands for: only a printed row has one.
+    fn print(&self) -> Option<String> {
+        self.extra.get(PRINT).and_then(supplies::scalar).filter(|_| self.state == PRINTED)
+    }
+}
+
+/// An id no row's print has.
+fn fresh_print(file: &QueueFile) -> String {
+    fresh_id('p', |id| file.rows.iter().any(|r| r.print().as_deref() == Some(id)))
+}
+
 fn one() -> u32 {
     1
 }
@@ -115,6 +142,9 @@ pub struct RowView {
     pub state: String,
     /// The model has no file in the synced model folder any more.
     pub missing: bool,
+    /// A printed row's print, once it has an id (#955).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub print: Option<String>,
 }
 
 /// Parses a file's text. `Err` says why it cannot be used.
@@ -142,19 +172,22 @@ impl Read {
 }
 
 fn read_file(main_clone: &Path) -> io::Result<Read> {
+    Ok(read_with_bytes(main_clone)?.0)
+}
+
+/// [`read_file`], with the bytes it read (`None` when there is no file).
+fn read_with_bytes(main_clone: &Path) -> io::Result<(Read, Option<Vec<u8>>)> {
     let bytes = match fs::read(main_clone.join(FILE)) {
         Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Read::Absent),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Read::Absent, None)),
         Err(e) => return Err(e),
     };
     let revision = revision(&bytes);
-    let Ok(text) = String::from_utf8(bytes) else {
-        return Ok(Read::Broken { error: format!("{FILE} is not UTF-8"), revision });
-    };
-    Ok(match parse(&text) {
+    let read = match std::str::from_utf8(&bytes).map_err(|_| format!("{FILE} is not UTF-8")).and_then(parse) {
         Ok(file) => Read::Ok { file, revision },
         Err(error) => Read::Broken { error, revision },
-    })
+    };
+    Ok((read, Some(bytes)))
 }
 
 /// Reads the queue in `main_clone`, each row checked against the synced
@@ -169,7 +202,7 @@ pub fn read(main_clone: &Path, models: &Path) -> io::Result<Queue> {
             rows: file
                 .rows
                 .into_iter()
-                .map(|r| RowView { missing: formats(models, &r.model).is_empty(), model: r.model, qty: r.qty, state: r.state })
+                .map(|r| RowView { missing: formats(models, &r.model).is_empty(), print: r.print(), model: r.model, qty: r.qty, state: r.state })
                 .collect(),
         },
     })
@@ -278,11 +311,17 @@ pub fn update(main_clone: &Path, base: &str, index: usize, patch: RowPatch) -> R
         }
     }
     edit(main_clone, base, |file| {
+        let print = fresh_print(file);
         let row = file.rows.get_mut(index).ok_or(WriteError::NoRow(index))?;
         if let Some(qty) = patch.qty {
             row.qty = qty;
         }
         if let Some(state) = patch.state {
+            if state != PRINTED {
+                row.extra.remove(PRINT);
+            } else if row.state != PRINTED {
+                row.extra.insert(PRINT.into(), print.into());
+            }
             row.state = state;
         }
         Ok(())
@@ -306,6 +345,48 @@ pub fn clear_printed(main_clone: &Path, base: &str) -> Result<(), WriteError> {
         file.rows.retain(|r| r.state != "printed");
         Ok(())
     })
+}
+
+/// The prints of one model a verdict is about (#955).
+pub(crate) struct Judged {
+    /// The id of every printed row of the model.
+    pub prints: Vec<String>,
+    /// The file with an id given to each that had none, when any had none.
+    pub write: Option<Prepared<()>>,
+}
+
+/// Names every printed row of `model` in the queue at revision `base`.
+/// Nothing is written: `crate::needs::fail` writes it with the need's file.
+pub(crate) fn judge(main_clone: &Path, base: &str, model: &str) -> Result<Judged, WriteError> {
+    let (read, original) = read_with_bytes(main_clone)?;
+    if read.revision() != base {
+        return Err(WriteError::Stale);
+    }
+    let mut file = match read {
+        Read::Absent => QueueFile::default(),
+        Read::Ok { file, .. } => file,
+        Read::Broken { error, .. } => return Err(WriteError::Broken(error)),
+    };
+    let (mut prints, mut named) = (Vec::new(), false);
+    for i in 0..file.rows.len() {
+        if file.rows[i].model != model || file.rows[i].state != PRINTED {
+            continue;
+        }
+        let id = file.rows[i].print().unwrap_or_else(|| {
+            let id = fresh_print(&file);
+            file.rows[i].extra.insert(PRINT.into(), id.clone().into());
+            named = true;
+            id
+        });
+        prints.push(id);
+    }
+    let write = if named {
+        let text = serde_yaml_ng::to_string(&file).map_err(|e| WriteError::Io(io::Error::other(e)))?;
+        Some(Prepared { made: (), text, original })
+    } else {
+        None
+    };
+    Ok(Judged { prints, write })
 }
 
 /// Reads the file, checks `base` against it, applies `change`, and writes

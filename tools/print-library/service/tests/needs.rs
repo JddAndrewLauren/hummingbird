@@ -361,6 +361,202 @@ fn a_group_or_a_model_moved_to_another_project_keeps_its_needs() {
     assert!(!fs::read_to_string(lib.file(HERB)).unwrap().contains("Needs measurements"));
 }
 
+const BRACKET: &str = "shelf-bracket";
+const SLOT: &str = "projects/shelf-bracket/slot-test";
+
+impl Lib {
+    fn queue(&self) -> Value {
+        serde_json::from_slice(&handle(&self.site, "GET", "/api/queue", HOST, None).body).unwrap()
+    }
+
+    /// Sets the queue file's rows by hand.
+    fn hand_queue(&self, rows: &str) {
+        fs::write(self.site.main_clone.join("queue.yaml"), format!("version: 1\nrows:\n{rows}")).unwrap();
+    }
+
+    fn set_state(&self, row: usize, state: &str) {
+        let (status, json) = self.send("PATCH", &format!("/api/queue/{row}"), &json!({ "revision": self.queue()["revision"], "state": state }));
+        assert_eq!(status, 200, "{json}");
+    }
+
+    fn print(&self, row: usize) -> Value {
+        self.queue()["rows"][row]["print"].clone()
+    }
+
+    fn fail(&self) -> (u16, Value) {
+        self.need("POST", BRACKET, "n4st08/fail", json!({ "queue": self.queue()["revision"] }))
+    }
+
+    /// The fixture's test print, as the scan reports it.
+    fn test_print(&self) -> Value {
+        self.project(BRACKET)["tree"]["needs"][0].clone()
+    }
+}
+
+#[test]
+fn a_test_print_is_added_passed_set_back_reworded_and_removed() {
+    let lib = Lib::new();
+    for (target, text) in [(json!({}), Some(" Fits the rail ")), (json!({ "model": "projects/shelf-bracket/bracket" }), None)] {
+        let with = |extra: Value| {
+            let mut body = target.clone();
+            body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            body
+        };
+        let mut new = with(json!({ "test": SLOT }));
+        if let Some(text) = text {
+            new["text"] = text.into();
+        }
+        let (status, json) = lib.need("POST", BRACKET, "", new);
+        assert_eq!(status, 201, "{json}");
+        let id = json["id"].as_str().unwrap().to_string();
+        let read = || at(&lib.project(BRACKET), &target).iter().find(|n| n["id"] == id.as_str()).cloned();
+        assert_eq!(read(), Some(json!({ "id": id, "kind": "test", "text": text.unwrap_or_default().trim(), "done": false, "model": SLOT })));
+        assert_eq!(lib.need("PATCH", BRACKET, &id, with(json!({ "done": true }))).0, 200);
+        assert_eq!(read().unwrap()["done"], json!(true));
+        assert_eq!(lib.need("PATCH", BRACKET, &id, with(json!({ "done": false, "text": "" }))).0, 200, "what it checks is optional");
+        assert_eq!(read().unwrap()["done"], json!(false));
+        assert_eq!(lib.need("DELETE", BRACKET, &id, target.clone()).0, 200);
+        assert_eq!(read(), None);
+    }
+}
+
+#[test]
+fn only_a_printable_model_of_the_project_can_be_a_test_print() {
+    let lib = Lib::new();
+    let was = fs::read(lib.file(HERB)).unwrap();
+    let lid = "projects/herb-planter/designs/self-watering/lid";
+    for (body, want) in [
+        (json!({ "test": CLIP }), 404),
+        (json!({ "test": "../outside" }), 404),
+        (json!({ "test": lid }), 422),
+        (json!({ "test": POT_130, "text": "two\nlines" }), 422),
+        (json!({ "test": POT_130, "supply": { "id": "s4pe01" } }), 422),
+    ] {
+        assert_eq!(lib.need("POST", HERB, "", body.clone()).0, want, "{body}");
+    }
+    let queue = lib.queue()["revision"].clone();
+    assert_eq!(lib.need("POST", HERB, "n4sm01/fail", json!({ "queue": queue })).0, 422, "a free-form need has no verdict");
+    assert_eq!(lib.need("POST", HERB, "nope/fail", json!({ "queue": queue })).0, 404);
+    assert_eq!(lib.need("POST", HERB, "n4sm01/fail", json!({})).0, 422);
+    assert_eq!(lib.need("GET", HERB, "n4sm01/fail", json!({})).0, 405);
+    assert_eq!(fs::read(lib.file(HERB)).unwrap(), was);
+}
+
+#[test]
+fn a_fail_remembers_the_print_it_judged_and_the_next_print_is_another() {
+    let lib = Lib::new();
+    lib.hand_queue(&format!("  - {{model: {SLOT}, state: printing}}\n"));
+    assert_eq!(lib.print(0), Value::Null, "only a printed row stands for a print");
+    lib.set_state(0, "printed");
+    let first = lib.print(0);
+    assert!(first.is_string());
+    let was = lib.queue();
+    let (status, json) = lib.fail();
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["queue"], was, "a print with an id leaves the queue as it was");
+    assert_eq!(lib.test_print()["done"], json!(false));
+    assert_eq!(lib.test_print()["failed"], json!([first]));
+
+    // The same row printed again, then a new row beside it.
+    lib.set_state(0, "queued");
+    assert_eq!(lib.print(0), Value::Null);
+    lib.set_state(0, "printed");
+    assert!(lib.print(0).is_string() && lib.print(0) != first);
+    let body = json!({ "revision": lib.queue()["revision"], "models": [SLOT] });
+    assert_eq!(lib.send("POST", "/api/queue", &body).0, 201);
+    lib.set_state(1, "printed");
+    assert_ne!(lib.print(1), lib.print(0));
+    // One verdict covers every print there is of it.
+    assert_eq!(lib.fail().0, 200);
+    assert_eq!(lib.test_print()["failed"], json!([lib.print(0), lib.print(1)]));
+}
+
+#[test]
+fn a_row_printed_by_hand_is_given_its_print_by_the_fail() {
+    let lib = Lib::new();
+    lib.hand_queue(&format!("  - {{model: {CLIP}, state: printed, colour: red}}\n  - {{model: {SLOT}, state: printed, print: null}}\n"));
+    let (status, json) = lib.fail();
+    assert_eq!(status, 200, "{json}");
+    let print = json["queue"]["rows"][1]["print"].clone();
+    assert!(print.is_string());
+    assert_eq!(json["project"]["tree"]["needs"][0]["failed"], json!([print]));
+    assert_eq!(lib.print(0), Value::Null, "another model's row is left alone");
+    assert!(fs::read_to_string(lib.site.main_clone.join("queue.yaml")).unwrap().contains("colour: red"));
+    let status = lib.send("GET", "/api/commit", &json!({})).1.to_string();
+    assert!(status.contains("queue.yaml") && status.contains("projects/shelf-bracket/library.yaml"), "{status}");
+}
+
+#[test]
+fn a_verdict_needs_no_row_and_no_model_file() {
+    let lib = Lib::new();
+    fs::remove_file(lib.site.main_clone.join("queue.yaml")).unwrap();
+    fs::remove_file(lib.site.models.join(format!("{SLOT}.stl"))).unwrap();
+    assert_eq!(lib.need("PATCH", BRACKET, "n4st08", json!({ "done": true })).0, 200);
+    assert_eq!(lib.test_print()["done"], json!(true));
+    assert_eq!(lib.fail().0, 200);
+    assert_eq!(lib.test_print()["done"], json!(false));
+    assert_eq!(lib.test_print()["failed"], json!([]));
+    assert!(!lib.site.main_clone.join("queue.yaml").exists());
+}
+
+#[test]
+fn a_fail_over_a_change_to_either_file_is_refused_and_writes_nothing() {
+    let lib = Lib::new();
+    lib.hand_queue(&format!("  - {{model: {SLOT}, state: printed}}\n"));
+    let files = [lib.site.main_clone.join("queue.yaml"), lib.file(BRACKET)];
+    let drawn = json!({ "revision": lib.revision(BRACKET), "queue": lib.queue()["revision"] });
+    for changed in &files {
+        let was = fs::read(changed).unwrap();
+        fs::write(changed, [was.clone(), b"# by hand\n".to_vec()].concat()).unwrap();
+        let now = files.each_ref().map(|f| fs::read(f).unwrap());
+        assert_eq!(lib.send("POST", "/api/projects/shelf-bracket/needs/n4st08/fail", &drawn).0, 409);
+        assert_eq!(files.each_ref().map(|f| fs::read(f).unwrap()), now);
+        fs::write(changed, was).unwrap();
+    }
+    assert_eq!(lib.send("POST", "/api/projects/shelf-bracket/needs/n4st08/fail", &drawn).0, 200);
+}
+
+#[test]
+fn a_test_print_read_with_odd_values_still_reads_and_moves_whole() {
+    let lib = Lib::new();
+    fs::write(lib.file("cable-tidy"), format!("version: 1\ngroups:\n  - {{id: g1, name: Clips, kind: part, needs: [{{id: n1, kind: test, model: {CLIP}, text: null, done: null, failed: null, later: 1}}, {{id: n2, kind: test, model: null, failed: [p1, 7, null]}}]}}\n")).unwrap();
+    let was = lib.raw("cable-tidy")["groups"][0]["needs"].clone();
+    let expected = json!([{ "id": "n1", "kind": "test", "text": "", "done": false, "model": CLIP }, { "id": "n2", "kind": "test", "text": "", "done": false, "failed": ["p1", "7"] }]);
+    assert_eq!(group(&lib.project("cable-tidy"), "g1")["needs"], expected);
+    let body = json!({ "group": "g1", "from": { "project": "cable-tidy", "revision": lib.revision("cable-tidy") }, "to": { "project": BRACKET, "revision": lib.revision(BRACKET), "group": null } });
+    assert_eq!(lib.send("POST", "/api/move", &body).0, 200);
+    assert_eq!(lib.raw(BRACKET)["groups"][0]["needs"], was);
+}
+
+#[test]
+fn a_bare_number_or_boolean_in_a_test_print_reads_as_text() {
+    let lib = Lib::new();
+    let yaml = "version: 1\nneeds:\n  - {id: 5, kind: test, model: 130, text: 1.5, failed: [7, true]}\n  - {id: n2, kind: test, model: true, text: false, done: null}\n  - {id: n3, kind: test, model: null, text: null, failed: null}\n  - {id: n4, text: Ticked}\n";
+    fs::write(lib.file("cable-tidy"), yaml).unwrap();
+    let p = lib.project("cable-tidy");
+    assert_eq!(p["tree"]["error"], Value::Null);
+    assert_eq!(
+        p["tree"]["needs"],
+        json!([
+            { "id": "5", "kind": "test", "text": "1.5", "done": false, "model": "130", "failed": ["7", "true"] },
+            { "id": "n2", "kind": "test", "text": "false", "done": false, "model": "true" },
+            { "id": "n3", "kind": "test", "text": "", "done": false },
+            { "id": "n4", "kind": "other", "text": "Ticked", "done": false },
+        ])
+    );
+    // A write beside them leaves each as it was; one to the first changes only its verdict.
+    let was = lib.raw("cable-tidy");
+    assert_eq!(lib.need("PATCH", "cable-tidy", "n4", json!({ "done": true })).0, 200);
+    let now = lib.raw("cable-tidy");
+    for i in 0..3 {
+        assert_eq!(now["needs"][i], was["needs"][i]);
+    }
+    assert_eq!(lib.need("PATCH", "cable-tidy", "5", json!({ "done": true })).0, 200);
+    let mut passed = was["needs"][0].clone();
+    passed["done"] = true.into();
+    assert_eq!(lib.raw("cable-tidy")["needs"][0], passed);
+}
+
 #[test]
 fn a_need_write_is_in_the_commit_ledger() {
     let lib = Lib::new();

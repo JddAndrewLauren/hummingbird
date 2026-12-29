@@ -54,7 +54,7 @@ fn the_scan_route_returns_every_project() {
     assert_eq!(r.content_type, "application/json");
     let json: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
     let projects = json["projects"].as_array().unwrap();
-    assert_eq!(projects.len(), 7);
+    assert_eq!(projects.len(), 8);
     assert_eq!(json["loose"].as_array().unwrap().len(), 2);
     let first = &projects[0];
     for key in ["id", "path", "title", "status", "tags", "description", "sections", "words", "front_matter", "counts", "changed", "next_step", "revision", "models", "sources"] {

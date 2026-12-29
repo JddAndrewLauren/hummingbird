@@ -40,7 +40,7 @@ fn one_entry_per_fixture_project() {
     let ids: Vec<&str> = projects.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["cable-tidy", "drawer-labels", "herb-planter", "lamp-shade", "phone-stand", "spool-holder", "tool-wall"]
+        ["cable-tidy", "drawer-labels", "herb-planter", "lamp-shade", "phone-stand", "shelf-bracket", "spool-holder", "tool-wall"]
     );
 }
 
@@ -175,7 +175,7 @@ fn model_folders_outside_any_project_are_listed_as_loose() {
     assert_eq!(cube.preview.as_deref(), Some("misc/calibration/cube-20mm.stl"));
     // No project's model turns up as loose.
     assert!(lib.loose.iter().all(|f| !f.path.starts_with("projects/herb-planter")));
-    assert_eq!(lib.projects.len(), 7);
+    assert_eq!(lib.projects.len(), 8);
 }
 
 #[test]
