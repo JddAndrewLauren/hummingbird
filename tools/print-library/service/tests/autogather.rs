@@ -12,6 +12,7 @@ use notify::event::{AccessKind, CreateKind, RemoveKind};
 use notify::{Event, EventKind};
 use print_library::autogather::{self, wants_gather, AutoGather};
 use print_library::config::Config;
+use print_library::gather::{gather, Mode};
 use print_library::watch::Roots;
 
 const QUIET: Duration = Duration::from_millis(150);
@@ -145,6 +146,28 @@ fn a_half_written_file_is_not_gathered_until_it_is_whole() {
     file.set_modified(SystemTime::now() - Duration::from_secs(86_400)).unwrap();
     drop(file);
     b.synced(CLIP, &whole);
+}
+
+#[test]
+fn one_copy_that_fails_does_not_hold_back_the_others() {
+    let b = Bench::new();
+    let locked = b.config.models.join("projects/b-locked");
+    fs::create_dir_all(&locked).unwrap();
+    for project in ["a-first", "b-locked", "c-last"] {
+        fs::create_dir_all(b.a().join("projects").join(project)).unwrap();
+        fs::write(b.a().join("projects").join(project).join("part.stl"), project).unwrap();
+    }
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let report = gather(&b.config, Mode::Copy).unwrap();
+    assert_eq!(report.entries.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["projects/a-first/part.stl", "projects/c-last/part.stl"]);
+    assert_eq!(report.failed.len(), 1, "{:?}", report.failed);
+    assert!(report.failed[0].contains("b-locked"), "{:?}", report.failed);
+    b.synced("projects/c-last/part.stl", "c-last");
+    // The automatic gather keeps trying the one that failed.
+    let _auto = b.start();
+    thread::sleep(QUIET * 2);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    b.synced("projects/b-locked/part.stl", "b-locked");
 }
 
 #[test]

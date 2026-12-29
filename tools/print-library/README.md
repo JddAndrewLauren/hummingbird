@@ -142,7 +142,8 @@ not running, or for its dry-run report. `demo` never gathers.
   so a write-up changed in another checkout shows once it is merged and
   pulled there.
 - Each file copied, and each new failure, is a line in the log (see
-  "Install"). A failed gather is tried again until it works
+  "Install"). One file that cannot be copied does not hold back the
+  others, and a failed gather is tried again until it works
   (`service/src/autogather.rs`).
 
 ### The first real gather

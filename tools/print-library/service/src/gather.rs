@@ -89,6 +89,9 @@ pub struct Report {
     /// Paths skipped because their newest copy may still be being written
     /// ([`gather_settled`]); always empty for the command.
     pub unsettled: Vec<String>,
+    /// Why each copy that failed did, one message per path. Those paths are
+    /// not in `entries`; every other copy was still made.
+    pub failed: Vec<String>,
 }
 
 impl Report {
@@ -160,6 +163,12 @@ impl fmt::Display for Report {
                     .map(|s| if *s == e.from { format!("{s} (newest)") } else { s.clone() })
                     .collect();
                 writeln!(f, "  {}  {}", e.path, named.join(", "))?;
+            }
+        }
+        if !self.failed.is_empty() {
+            writeln!(f, "\nFailed (nothing copied for these):")?;
+            for message in &self.failed {
+                writeln!(f, "  {message}")?;
             }
         }
         writeln!(f)?;
@@ -344,7 +353,7 @@ pub fn gather_settled(config: &Config, mode: Mode, settle: Duration) -> Result<R
             Ok(_) => Action::Update,
         };
         if matches!(action, Action::Copy | Action::Update) {
-            work.push((newest.file.clone(), target, newest.modified));
+            work.push((rel_name(&rel), newest.file.clone(), target, newest.modified));
         }
         let mut sources: Vec<usize> = found.iter().map(|f| f.checkout).collect();
         sources.sort();
@@ -358,13 +367,18 @@ pub fn gather_settled(config: &Config, mode: Mode, settle: Duration) -> Result<R
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
 
+    // One copy that fails must not hold back the rest.
+    let mut failed = Vec::new();
     if mode == Mode::Copy {
-        for (source, target, modified) in work {
-            copy_atomic(&source, &target, modified)?;
+        for (path, source, target, modified) in work {
+            if let Err(e) = copy_atomic(&source, &target, modified) {
+                entries.retain(|entry| entry.path != path);
+                failed.push(e.to_string());
+            }
         }
     }
 
-    Ok(Report { mode, checkouts: checkouts.into_iter().map(|c| c.name).collect(), entries, unsettled })
+    Ok(Report { mode, checkouts: checkouts.into_iter().map(|c| c.name).collect(), entries, unsettled, failed })
 }
 
 /// Copies `source` to a temporary file beside `target`, gives it `modified`,

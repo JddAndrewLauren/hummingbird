@@ -21,7 +21,8 @@
 //!
 //! **Failures.** A checkout removed while gather walks it fails that run, so
 //! a failed run is tried again, waiting twice as long each time up to
-//! [`RETRY_CAP`], until one succeeds. The log names each new failure once.
+//! [`RETRY_CAP`], until one succeeds. A copy that fails holds back only
+//! itself: the rest of the run is still copied. The log names each new failure once.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
@@ -127,19 +128,27 @@ fn attempt(config: &Config, quiet: Duration, failing: &mut Option<Failing>) -> b
                     Action::Same | Action::LeftAlone => {}
                 }
             }
-            if failing.take().is_some() {
-                println!("print-library: the automatic gather works again");
+            if report.failed.is_empty() {
+                if failing.take().is_some() {
+                    println!("print-library: the automatic gather works again");
+                }
+            } else {
+                failed(failing, quiet, report.failed.join("; "));
             }
             !report.unsettled.is_empty()
         }
         Err(e) => {
-            let message = e.to_string();
-            if failing.as_ref().is_none_or(|f| f.message != message) {
-                eprintln!("print-library: the automatic gather failed and will be tried again: {message}");
-            }
-            let wait = failing.as_ref().map_or(quiet, |f| (f.wait * 2).min(RETRY_CAP));
-            *failing = Some(Failing { message, wait, retry_at: Instant::now() + wait });
+            failed(failing, quiet, e.to_string());
             false
         }
     }
+}
+
+/// Schedules the next try, and logs `message` unless the last try said it.
+fn failed(failing: &mut Option<Failing>, quiet: Duration, message: String) {
+    if failing.as_ref().is_none_or(|f| f.message != message) {
+        eprintln!("print-library: the automatic gather failed and will be tried again: {message}");
+    }
+    let wait = failing.as_ref().map_or(quiet, |f| (f.wait * 2).min(RETRY_CAP));
+    *failing = Some(Failing { message, wait, retry_at: Instant::now() + wait });
 }

@@ -98,7 +98,10 @@ fn run(args: &[String]) -> Result<(), String> {
             let mode = if flags.copy { Mode::Copy } else { Mode::DryRun };
             let report = gather(&config, mode).map_err(|e| e.to_string())?;
             println!("{report}");
-            Ok(())
+            match report.failed.len() {
+                0 => Ok(()),
+                n => Err(format!("{n} could not be copied; see \"Failed\" above")),
+            }
         }
         "serve" => {
             let path = config::locate(flags.config).map_err(|e| e.to_string())?;
