@@ -34,6 +34,9 @@ export interface Row {
   state: string;
   /** The model has no file any more; the row is kept. */
   missing: boolean;
+  /** A printed row's print, once it has an id: what a test print's verdict
+   * names (#955). */
+  print?: string;
   /** `null` when the file is gone, or for a printed row never timed. */
   time?: PrintTime | null;
 }

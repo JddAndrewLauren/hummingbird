@@ -63,6 +63,28 @@ glossary and is not this tool's.
   file yet.
 - **Printable**: a model with a mesh or a sliced print among its files
   (STL, 3MF, OBJ, PLY, AMF, G-code); a CAD file alone is not.
+- **Need**: something that must be met before the real print, written on a
+  project, a group or a model. It is **met** once ticked, else **unmet**.
+  This version writes three kinds: free-form text ("Needs measurements" is a
+  one-click text, not a kind), a **supply**, and a **test print**.
+- **Supply**: a material or part being waited for, listed once for the whole
+  notebook in `supplies.yaml` and named by the needs waiting on it, in any
+  number of projects. It is **ordered**, then **arrived**; one that needs
+  drying can then be ticked **dried**. A need for it is met when it has
+  arrived and, if it needs drying, is dried. Not an inventory: only what is
+  waited for is listed.
+- **Missing supply**: what a need shows when the supply it names is not in
+  the file. It counts as unmet.
+- **Test print**: a model that must be printed and judged good before the
+  real print, named by the need waiting on it. Printed is not passed: the
+  need is met only once the operator says it **passed**. **Failed** leaves it
+  unmet, to be printed again.
+- **Held**: a model with an unmet need of its own, of a group above it or of
+  its project. A model that is itself a test print is held by no test need,
+  only by the others.
+- **Ready to print**: a project that is not archived, done or shelved, and
+  has a live printable model, not in a superseded iteration, that nothing
+  holds. A test print still to pass does not make its own project ready.
 - **Print queue**: the models waiting to be printed, each a **row** with a
   quantity and a state (queued, printing, printed), in the notebook's
   `queue.yaml`. The library's own; never a hummingbird item.
@@ -294,7 +316,7 @@ file saved again is sliced again (`service/src/print_time.rs`).
 
 Since #934 the header has a **commit** button counting the files the page
 has changed since the last commit (a write-up field, a whole document, a
-new project, a `library.yaml`, the queue). It opens a card hung under it:
+new project, a `library.yaml`, the queue, the supplies). It opens a card hung under it:
 the branch the main clone has checked out, the page's own files (ticked),
 then the files changed both by the page and by something else (an editor,
 an agent), unticked, since they hold edits the page did not make; a
@@ -308,6 +330,45 @@ cherry-pick or revert is in progress or no branch is checked out. Each file
 is sent with the revision drawn when the card opened, so one that changed
 while it was open is refused and the card redraws. The page **never
 pushes, pulls, stashes or changes branch** (`service/src/commit.rs`).
+
+Since #953 a project's top level, a group's page and a model's viewer each
+carry a **Needs** list, edited in place: type a need and Enter (or click
+"Needs measurements"), click its text to reword it, tick it when it is met,
+or remove it. A met need stays, ticked, until it is removed. A group and a
+model also list the unmet needs they inherit, each naming where it is set.
+Cards show unmet needs, the first two by text and then how many more: a
+project's card everything live inside it (superseded iterations left out),
+a group's card its own and everything live below it, a model's card its own
+only. Needs on archived things, or inside them, are not counted. The front
+page's **Ready to print** chip keeps only the projects that are ready
+(`?ready=1` in the URL); a project whose `library.yaml` cannot be read is
+never called ready. Queuing something held adds it and shows a warning
+naming what is unmet, and its queue row says it is not ready; nothing is
+refused. One file decides all of it (`page/src/needs.ts`).
+
+Since #954 "A supply" beside a new need offers the supplies still being
+waited for, or takes a new one by name and whether it needs drying. The
+front page lists every **supply** still waited for above the projects: its
+name, its step, and links to what waits on it (something archived says so).
+Its name, its Arrived and Dried ticks and whether it needs drying are
+changed there or on any need that names it, and every card, the Ready to
+print filter, the queue's rows and an open queue warning follow at once.
+Unticking Arrived sets it back to ordered and unticks Dried. A met supply
+leaves the list and still shows, met, on the needs naming it, where it can
+be set back. `page/src/supplies.ts` decides all of it.
+
+Since #955 "A test print" beside a new need picks a printable model of the
+project and, if wanted, says what it checks. The need shows where the test
+stands, read from the queue: to print (with "Add to queue"), queued,
+printing, or printed. Clicking the model opens its viewer. Once its row is
+printed, the need and the row both ask whether it **passed**; printed alone
+meets nothing. Passed meets the need. Failed leaves it unmet and stops the
+asking about every print of it there is now, and the next one asks again.
+Either can be given at any time, with no row at all or with the model's file
+gone (the need says so), and a passed test can be set back to unmet. The
+model is found by its stem, so it and the need can each move to another
+project. `page/src/test-prints.ts` decides where a test stands, `needs.ts`
+what it holds.
 
 Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen
@@ -375,17 +436,18 @@ or renames anything.
 **Loopback only.** The service binds `127.0.0.1`, refuses a request whose
 `Host` is not a loopback name with its own port, and refuses a write whose
 `Origin` is not its own page (`service/src/server.rs`). Besides commits
-(#934), it writes three kinds of file in the notebook: each project's `library.yaml` and the
-notebook's `queue.yaml` (both below), and markdown (write-ups and notes,
-as above). Two things write model files, in the synced folder only: the
-automatic gather (above), and Keep, which puts a download in a new folder.
-Neither deletes or moves one there.
+(#934), it writes these files in the notebook: each project's
+`library.yaml`, the notebook's `queue.yaml` and `supplies.yaml` (all below),
+and markdown (write-ups and notes, as above, and a kept download's README).
+Two things write model files, in the synced folder only: the automatic
+gather (above), and Keep, which puts a download in a new folder. Neither
+deletes or moves one there.
 
 The routes:
 
 - `GET /api/projects`: every project as `service/src/scan.rs` describes it,
-  with its models and sources, the loose model folders, and the notes,
-  read from disk on every request.
+  with its models and sources, the loose model folders, the notes and the
+  supplies, read from disk on every request.
 - `GET /api/file/<path>`: one model file from the synced model folder, by
   its repo-relative path. Read-only (any other method is refused), and it
   cannot be walked out of that folder: a path with `..`, a root or a NUL
@@ -401,13 +463,40 @@ The routes:
 - `POST /api/projects/<id>/groups`, `PATCH /api/projects/<id>/groups/<group>`
   and `POST /api/projects/<id>/wanted` (#929): create a group, change one,
   add a wanted model. Each JSON body names the `revision` of the project's
-  `library.yaml` the page read; each answers the project scanned afresh.
+  `library.yaml` the page read; each answers the project scanned afresh,
+  and the `revision` the write itself left (someone may have saved the file
+  between the two).
   409 when the file changed on disk since (nothing is written; the page
   reloads), 422 for a request that is wrong.
 - `PATCH /api/projects/<id>/flags` (#932): `{revision, group? | model?,
   starred?, archived?}` stars or archives the project itself, or the group
   or model (a stem with a file in the project) named, with the same
   answers; 404 for a group or model that is not there.
+- `POST /api/projects/<id>/needs` (#953): `{revision, group? | model?,
+  text}` adds a need to the project itself, or to the group or model (a stem
+  with a file in the project) named, and answers its `id`; `PATCH
+  /api/projects/<id>/needs/<need>` `{revision, group? | model?, text?,
+  done?}` changes one, and `DELETE` of that path `{revision, group? |
+  model?}` removes it. The answers are the group writes'; 404 for a need
+  that is not there, 422 for an empty text or a need of a kind this version
+  does not know (`service/src/needs.rs`). With `supply` in place of `text`
+  (#954) the need waits on a supply: `{id}` names one, and `{name,
+  needs_drying?, revision}` makes one against `supplies.yaml`'s revision,
+  writing both files or neither (as a move does); the answer then also has
+  `supplies` and the `supplies_revision` the write left. Such a need can
+  only be removed; a change is refused with 422. With `test`, the stem of a
+  printable model of the project, the need is a test print (#955) and `text`
+  is optional; `done: true` says it passed.
+- `POST /api/projects/<id>/needs/<need>/fail` (#955): `{revision, queue,
+  group? | model?}` says a test print failed, `queue` being the revision of
+  `queue.yaml` the page drew, so a print the page has not shown is never
+  judged. A printed row with no `print` id is given one, and then both files
+  are written or neither. The answer also has `queue`, read afresh; 409 when
+  either file changed since, 422 for a need of another kind.
+- `PATCH /api/supplies/<id>` (#954): `{revision, name?, state?,
+  needs_drying?, dried?}` changes one supply, `revision` being
+  `supplies.yaml`'s, and answers `{supplies, revision}`; the statuses are
+  the group writes', 404 for a supply that is not there.
 - `POST /api/move` (#930): `{from: {project, revision}, group | model |
   wanted, to: {project, revision, group}}` moves a group (with everything
   below it), a model or a wanted model to a group, or to a project's top
@@ -505,12 +594,17 @@ rows:                     # in the order they were added; never ordered by hand
   - model: projects/example/models/box-85mm   # repo-relative stem, as in library.yaml
     qty: 1                # 1 to 999
     state: queued         # queued | printing | printed
+    print: p7x2k9d        # printed rows only, generated: which print this is (#955)
 ```
 
 - **Adding** takes printable models only. A model with a row not yet
   printed gets one more on that row; otherwise a new queued row of one is
   appended. One add may name several models (Queue all); one that cannot
   be added refuses them all.
+- **`print`** tells one print from the next, for a test print's verdict. A
+  row gets a fresh one each time it becomes printed and loses it when it
+  leaves that state. One marked printed by hand has none and still counts;
+  failing its test gives it one.
 - **Kept, not dropped.** A row whose model file is gone stays, is written
   back untouched and shows as missing. Keys this version does not know are
   kept.
@@ -519,6 +613,36 @@ rows:                     # in the order they were added; never ordered by hand
   that does not parse or names another version refuses every write until
   fixed by hand; a write is a temporary file renamed over the old one.
   Comments in a hand-edited file do not survive a write from the page.
+
+## supplies.yaml
+
+The supplies live in `supplies.yaml` at the root of the main clone
+(`service/src/supplies.rs` is the reader and writer). With no file there are
+none; the first new supply writes it. Version 1:
+
+```yaml
+version: 1                # required; another version is not read
+supplies:                 # in the order they were added
+  - id: s9m2c4d           # generated, stable: what a need names
+    name: ASA, black
+    state: ordered        # ordered | arrived
+    needs_drying: true
+    dried: false          # only ever true once arrived, on one that needs drying
+```
+
+- **Only what is waited for.** Every write to the file drops the supplies no
+  need names in any project, archived things included. While any project's
+  `library.yaml` cannot be read, nothing is dropped, since that file may
+  name one. Removing the last need for a supply writes only `library.yaml`;
+  the supply leaves the page at once and the file at its next write.
+- **Adding by hand: write the need first.** A supply no need names is
+  dropped at the next write to this file.
+- **Read tolerantly.** A null reads as absent, a bare number or `true` as
+  text, and an unknown state as ordered. Only a supply with no `id` makes
+  the file unreadable. What a write did not touch goes back as it was, and
+  keys this version does not know are kept.
+- **Never overwritten blind**, by `queue.yaml`'s rules above. While the file
+  cannot be read, needs naming a supply say so and count as unmet.
 
 - `GET /api/events`: the change stream (#935), server-sent events. The
   service watches the main clone, the synced model folder and the inbox and sends one
@@ -547,6 +671,20 @@ writes it. Version 1:
 version: 1                # required; another version is not read
 starred: false            # the project's own flags (#932)
 archived: false
+needs:                    # what it is waiting for (#953); left out when there are none
+  - id: n4k7q2x           # unique among the needs beside it
+    kind: other           # free-form; a kind not listed here is kept, shown, never changed
+    text: Needs measurements
+    done: false           # true once met
+  - id: n8c3d5f
+    kind: supply          # waits on a supply (#954); its state is never kept here
+    supply: s9m2c4d       # an id in supplies.yaml
+  - id: n2t6w8r
+    kind: test            # waits on a test print (#955)
+    model: projects/example/models/fit-test   # the stem to print first, wherever it is now
+    text: Fits the rail   # what it checks; may be empty
+    done: false           # true once it passed
+    failed: [p7x2k9d]     # once failed: the prints judged, by queue.yaml's `print`
 groups:                   # array order is display order
   - id: g4k7q2x           # generated, stable, never changed: a rename keeps it
     name: Box
@@ -557,6 +695,7 @@ groups:                   # array order is display order
     status: null          # part only, optional: idea, researching, designing, printing, done, shelved
     starred: false
     archived: false
+    needs: []             # as the project's
 models:                   # only models placed somewhere; an unlisted model sits at the top level
   - path: projects/example/models/box-85mm   # repo-relative stem, no extension
     group: g4k7q2x
@@ -564,6 +703,7 @@ models:                   # only models placed somewhere; an unlisted model sits
     note: null
     starred: false
     archived: false
+    needs: []             # as the project's
 wanted:                   # models with no file yet
   - id: w9m2c4d
     name: Lid
@@ -590,10 +730,17 @@ wanted:                   # models with no file yet
   from the page.
 - **Star and archive** (#932). The project, each group and each model entry
   carry `starred` and `archived`. Flagging a model with no entry writes one
-  at the top level; an entry left carrying nothing is dropped. Counts are of
+  at the top level; an entry left carrying nothing is dropped,
+  unless it is what places the model in this project (one moved in from
+  elsewhere). Counts are of
   live things: an archived model, or one inside an archived group, is not
   counted, though an archived group still counts what it holds. The scan
   returns archived things, marked.
+- **Needs** (#953) sit on the project, a group or a model entry, and move
+  with the group or model that carries them, to another project too. An
+  entry carrying only needs is kept. A wanted model carries none, and the
+  needs of an entry whose file is gone are kept but not shown. A null
+  reads as absent, and a need a write did not touch goes back as it was.
 - **Models are never moved on disk.** A group is a view over the files.
 
 ## Install: start it at login
@@ -662,12 +809,15 @@ dated from `fixture/history.toml`, a synced model folder, a config naming
 them) and serves it. It never reads the real notebook. The fixture is made
 up: one large project with designs, parts, variations and iterations (and
 one model with no STL), its `library.yaml` nesting them with an empty part,
-a wanted model and an entry whose file is gone; a few flat ones; one
+a wanted model and an entry whose file is gone, and needs on the project, a
+group and a model (one of them met); a few flat ones; one
 write-up with no front matter, one whose front matter is never closed; two
 loose model folders; a few notes under `kb/` and `resources/` (one with
 an image), linked to and from the herb planter's write-up; a `queue.yaml`
 with rows from two projects (one printing, one printed, one whose file is
-gone); an inbox with a 3MF there twice, an STL, a file the library already
+gone); a `supplies.yaml` with two supplies still ordered, one of which
+needs drying and holds up two projects (the herb planter and the tool
+wall); a shelf bracket whose one unmet need is a test print; an inbox with a 3MF there twice, an STL, a file the library already
 holds and a zip; and an invented project template (`templates/project.md`) that the
 demo's config names, so New works. The copy's git config names an invented
 author, so Commit works. Everything the page writes, and every commit,

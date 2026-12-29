@@ -5,6 +5,8 @@
 // scrim closes it; the page beneath never moved. A model with no STL shows
 // the picture its 3MF carries, if any. Since #932 `actions` (the
 // model's star and archive, and since #930 its Move) sit beside its name.
+// Since #953 a project's model shows its needs (`needs`), and a write
+// refused while the sheet is open says so in it (`notice`).
 import { Box, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ago, bytes, dims } from "./format";
@@ -20,9 +22,13 @@ export interface ViewerProps {
   onClose: () => void;
   /** What can be done to the model, beside its name (#932). */
   actions?: ReactNode;
+  /** Its needs, edited in place (#953); absent for a loose model. */
+  needs?: ReactNode;
+  /** A write's outcome worth saying: the page's own notice is under the scrim. */
+  notice?: string | null;
 }
 
-export function Viewer({ model, project, now, onClose, actions }: ViewerProps) {
+export function Viewer({ model, project, now, onClose, actions, needs, notice = null }: ViewerProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +86,11 @@ export function Viewer({ model, project, now, onClose, actions }: ViewerProps) {
               <X size={18} aria-hidden />
             </button>
           </div>
+          {notice && (
+            <p className="notice" role="status">
+              {notice}
+            </p>
+          )}
           <div className="kv">
             <div className="r">
               <span className="muted">Project</span>
@@ -91,6 +102,7 @@ export function Viewer({ model, project, now, onClose, actions }: ViewerProps) {
             </div>
           </div>
           <QueueButton model={model} />
+          {needs}
           <div className="sect">
             <span className="hb-meta">Files</span>
             <div className="kv">

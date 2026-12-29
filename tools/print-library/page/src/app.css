@@ -416,6 +416,84 @@ textarea.ed-field.commit-message:focus { box-shadow: var(--ring-focus); }
 .commit-card .notice { display: flex; align-items: center; gap: var(--space-3); margin: 0; }
 .commit-id { font: var(--weight-bold) 12px/1 var(--font-mono); color: var(--text-brand); }
 
+/* --- needs (#953): the list edited in place, a card's line, the queue's
+   warning. An unmet need reads in the warn colours, a met one is struck. --- */
+.needs { display: grid; gap: var(--space-3); max-width: 72ch; }
+.needs ul, .queue-warning ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.needs li, .queue-warning li { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; font: var(--type-body-sm); color: var(--text-primary); }
+.needs li > input { flex: none; width: 16px; height: 16px; margin: 6px 0 0; accent-color: var(--accent); }
+.needs li > .iconbtn { flex: none; }
+.needs li svg, .queue-warning li svg { flex: none; }
+.needs li > svg, .queue-warning li > svg { margin-top: 3px; color: var(--status-warn-fg); }
+.need-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.needs li > input ~ .need-text { font: var(--type-body); margin: 0; padding: 2px 6px; }
+.needs li.met .need-text { color: var(--text-muted); text-decoration: line-through; }
+input.ed-field.need-text { letter-spacing: normal; }
+.need-add { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.need-add .field { height: 36px; min-width: 200px; }
+.chip[disabled] { color: var(--text-muted); cursor: not-allowed; transform: none; }
+.needs-above { display: grid; gap: var(--space-2); padding-top: var(--space-4); }
+.card-needs { display: grid; gap: 4px; min-width: 0; font: var(--type-body-sm); color: var(--status-warn-fg); }
+.card-needs .line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.card-needs svg { flex: none; }
+.card-needs .line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-row { grid-template-areas: "t n n x" "t s s s" "t h h h" "t q tm st"; }
+.q-row .held { grid-area: h; display: flex; align-items: center; gap: 6px; min-width: 0; font: var(--type-body-sm); color: var(--status-warn-fg); }
+.q-row .held svg { flex: none; }
+.q-row .held > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Over the viewer's scrim too: a model is queued from there. */
+.queue-warning { position: fixed; left: var(--gutter-page); bottom: var(--space-8); z-index: 55; width: min(420px, calc(100vw - 2 * var(--gutter-page)));
+  display: grid; gap: var(--space-4); max-height: 50vh; overflow-y: auto; padding: var(--space-6); border-color: var(--status-warn-fg); box-shadow: var(--shadow-3);
+  animation: sheet-in var(--dur-base) var(--ease-flit); }
+.queue-warning header { display: flex; align-items: flex-start; gap: var(--space-3); }
+.queue-warning h3 { flex: 1; min-width: 0; font: var(--type-h3); color: var(--text-primary); }
+
+/* --- supplies (#954): one supply's name, step and drying, the same in the
+   front page's list and on a need; and the picker a need is added from. --- */
+.supplies { display: grid; gap: var(--space-4); padding: var(--space-6); margin-bottom: var(--space-6); }
+.supplies header { display: flex; align-items: baseline; gap: var(--space-4); }
+.supplies h2 { font: var(--type-h3); }
+.supplies .notice { margin: 0; }
+.supplies ul { list-style: none; margin: 0; padding: 0; display: grid; }
+.supplies li { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-4) 0; border-top: 1px solid var(--border-subtle); }
+.supplies li:last-child { padding-bottom: 0; }
+.supplies li > svg { flex: none; margin-top: 7px; color: var(--status-warn-fg); }
+.supplies li > div { flex: 1; min-width: 0; display: grid; gap: var(--space-2); }
+.supply { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.supply .need-text { flex: 0 1 auto; margin: 0; font: var(--type-body); color: var(--text-primary); }
+.supply .ed.need-text { padding: 2px 6px; }
+.supply input.ed-field.need-text { flex: 1 1 16ch; margin: 0; padding: 2px 8px; }
+.supply-steps { padding-left: 6px; display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
+.supply-steps label, .supply-drying { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; font: var(--type-body-sm); color: var(--text-primary); cursor: pointer; }
+.supply-steps label.off { color: var(--text-muted); cursor: not-allowed; }
+.supply-steps input, .supply-drying input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.chip.sm { height: 26px; padding: 0 10px; }
+.supply-places { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-1) var(--space-4); padding-left: 6px; font: var(--type-body-sm); }
+.supply-places a { color: var(--text-link); text-decoration: none; font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
+.supply-places a:hover { color: var(--text-link-hover); }
+.needs li[data-need] > svg { margin-top: 7px; }
+.needs li.met > svg { color: var(--text-muted); }
+.sup-ordered, .sup-arrived { color: var(--status-warn-fg); background: var(--status-warn-bg); }
+.sup-met { color: var(--stage-done); background: var(--stage-done-bg); }
+.supply-picker { display: grid; gap: var(--space-4); padding: var(--space-5); border: 1px solid var(--border-subtle); border-radius: var(--radius-card); background: var(--surface-card); }
+.supply-offers { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+.supply-offers .hb-meta { flex-basis: 100%; }
+
+/* --- test prints (#955): a need's model, stage and verdict, and the same
+   question on its queue row. --- */
+.test-need { flex: 1; min-width: 0; display: grid; gap: var(--space-2); justify-items: start; }
+.test-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); min-width: 0; padding-left: 6px; }
+.test-line .need-text { flex: 0 1 auto; font: var(--type-body); line-height: 30px; }
+.test-checks { margin: 0; padding: 2px 6px; font: var(--type-body-sm); color: var(--text-secondary); overflow-wrap: anywhere; }
+input.ed-field.test-checks { width: 100%; letter-spacing: normal; }
+.as-link { padding: 0; border: 0; background: none; font: inherit; font-weight: var(--weight-semibold); color: var(--text-link); text-align: left; cursor: pointer; }
+.as-link:hover { color: var(--text-link-hover); }
+.as-link:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--ring-focus); }
+.verdict { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); }
+.field select { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: var(--type-body); color: var(--text-primary); }
+.q-ask { grid-column: 2 / -1; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding-top: var(--space-2); font: var(--type-body-sm); color: var(--text-primary); }
+.q-ask > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+
 /* --- the download inbox -------------------------------------------------- */
 .inbox { display: grid; gap: var(--space-5); padding-bottom: var(--space-10); }
 .inbox .notice { margin: 0; }

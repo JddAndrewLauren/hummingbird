@@ -9,7 +9,8 @@
 //!   (`templates/project.md`, #931);
 //! - `models/`: the synced model folder, copied with each file's
 //!   modification time set from `history.toml`;
-//! - `notebook/queue.yaml` (#933): the print queue, committed last;
+//! - `notebook/queue.yaml` (#933) and `notebook/supplies.yaml` (#954): the
+//!   print queue and the supplies waited for, committed last;
 //! - `inbox/`: the download inbox, with an invented 3MF waiting twice, an
 //!   STL, a file the library already holds and a zip;
 //! - `history.toml`: those dates, chosen so each of the page's three orders
@@ -146,10 +147,14 @@ pub fn build(source: &Path, dest: &Path) -> Result<Built, FixtureError> {
         git(&main_clone, &["commit", "-q", "-m", "notes: fixture history"], Some(noon(newest)?))?;
     }
     // The print queue (#933) sits at the root; committed too, so the clone stays clean.
-    if main_clone.join(crate::queue::FILE).is_file() {
+    // So do the supplies (#954).
+    let root: Vec<&str> = [crate::queue::FILE, crate::supplies::FILE].into_iter().filter(|f| main_clone.join(f).is_file()).collect();
+    if !root.is_empty() {
         let newest = history.projects.values().map(|d| d.committed.as_str()).max().unwrap_or("1970-01-01");
-        git(&main_clone, &["add", "--", crate::queue::FILE], None)?;
-        git(&main_clone, &["commit", "-q", "-m", "queue: fixture history"], Some(noon(newest)?))?;
+        let mut add = vec!["add", "--"];
+        add.extend(&root);
+        git(&main_clone, &add, None)?;
+        git(&main_clone, &["commit", "-q", "-m", "queue and supplies: fixture history"], Some(noon(newest)?))?;
     }
 
     let config = dest.join("config.toml");

@@ -7,12 +7,57 @@
 // #929 each project carries its `library.yaml` (`ProjectTree`), which
 // `api.ts` writes. Since #932 the project, each group and each model carry
 // `starred` and `archived` (`Flags`); the scan returns archived things,
-// marked, and `flags.ts` decides what hiding them means.
+// marked, and `flags.ts` decides what hiding them means. Since #953 all
+// three carry their own needs, and `needs.ts` decides what those hold up;
+// since #954 the scan carries the supplies some of them name, and since
+// #955 a need can name a model to test print first (`test-prints.ts`).
 
 /** Star and archive (#932). Absent reads as `false`. */
 export interface Flags {
   starred?: boolean;
   archived?: boolean;
+}
+
+/** One thing a project, a group or a model is waiting for (#953). */
+export interface Need {
+  /** Unique where the need sits, not across the file. */
+  id: string;
+  /** `other` is free-form, `supply` waits on a supply (#954), `test` on a
+   * test print passing (#955); any other kind is shown, never changed. */
+  kind: string;
+  text: string;
+  done: boolean;
+  /** Kind `supply`: the id of the supply it names. Its `text` and `done`
+   * are the supply's, filled in by `supplies.ts`'s `joinSupplies`. */
+  supply?: string;
+  /** Kind `supply`, once joined: the supply, `null` when it is not there. */
+  item?: Supply | null;
+  /** Kind `test`: the stem of the model to print first. */
+  model?: string;
+  /** Kind `test`, once failed: the prints judged, by a queue row's `print`. */
+  failed?: string[];
+  /** Kind `test`, once joined (`joinTests`): the model, `null` when its file
+   * is gone. */
+  piece?: Model | null;
+}
+
+/** A material or part being waited for (#954), shared by every project. */
+export interface Supply {
+  id: string;
+  name: string;
+  state: "ordered" | "arrived";
+  needs_drying: boolean;
+  /** Only ever true once arrived, on one that needs drying. */
+  dried: boolean;
+}
+
+/** The notebook's `supplies.yaml`, as the scan reads it. */
+export interface Supplies {
+  /** What a write names, so a file changed on disk since is never overwritten. */
+  revision: string;
+  /** Why the file cannot be read; while set, writes are refused. */
+  error: string | null;
+  supplies: Supply[];
 }
 
 export interface Counts {
@@ -46,6 +91,10 @@ export interface Model extends Flags {
   preview: string | null;
   /** The group its `library.yaml` entry places it in; `null` is the top level (#929). */
   group: string | null;
+  /** Its own needs, met ones included (#953). Absent reads as none. */
+  needs?: Need[];
+  /** A live test need names it (#955), once joined (`joinTests`). */
+  testPiece?: boolean;
 }
 
 /** One group in a project's `library.yaml` (#929). Its `archived` is its
@@ -62,6 +111,8 @@ export interface Group extends Flags {
   state: "current" | "superseded" | null;
   /** Parts only, optional: the write-up's status vocabulary. */
   status: string | null;
+  /** Its own needs (#953). Absent reads as none. */
+  needs?: Need[];
 }
 
 /** A model with no file yet. */
@@ -87,6 +138,8 @@ export interface ProjectTree extends Flags {
   revision: string;
   /** Why the file cannot be read; while set, writes are refused. */
   error: string | null;
+  /** The project's own needs (#953). Absent reads as none. */
+  needs?: Need[];
   /** In display order. */
   groups: Group[];
   wanted: Wanted[];
@@ -141,6 +194,8 @@ export interface Library {
   projects: Project[];
   loose: LooseFolder[];
   notes: Note[];
+  /** What the needs of kind `supply` name (#954). Absent reads as none. */
+  supplies?: Supplies;
 }
 
 export async function fetchLibrary(): Promise<Library> {

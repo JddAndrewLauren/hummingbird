@@ -6,18 +6,24 @@
 // through; "Clear printed" removes the printed rows. A row whose model file
 // is gone is kept and says so. While a row's write is in flight its
 // controls are disabled, so a second click cannot race the first.
+// Since #953 a row whose model has unmet needs says it is not ready, and
+// what it waits for (`needs.ts`). Since #955 a printed row asks whether it
+// passed, once for each test need still waiting on that print.
 // Each row says how long it takes to print, its quantity included, and the
 // header how long everything left takes; `~` marks a time from stock
 // settings, not the file's own.
 // Pure: it draws what it is given; the folded groups are the caller's, so
 // they stay folded while the queue is written and redrawn.
-import { ChevronDown, ChevronRight, FileX2, Minus, Plus, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FileX2, Hourglass, Minus, Plus, X } from "lucide-react";
 import { useState } from "react";
 import { KindIcon } from "./kinds";
 import type { Library, Model, Project } from "./library";
+import { holding, needText, type Held } from "./needs";
 import { StatusPill } from "./ProjectCard";
 import { leftToPrint, nextState, panelGroups, timeLeft, type PanelRow, type Queue, type State } from "./queue";
 import { count, printTime } from "./format";
+import { Verdict } from "./TestPrint";
+import { liveTests, waits, type SetTest } from "./test-prints";
 import { Thumb } from "./Thumb";
 import type { Tree } from "./tree";
 
@@ -34,6 +40,8 @@ export interface QueuePanelProps {
   onChange?: (index: number, change: { qty?: number; state?: State }, base: string) => Promise<void>;
   onRemove?: (index: number, base: string) => Promise<void>;
   onClear?: (base: string) => void;
+  /** Says whether a test print passed (#955). */
+  onVerdict?: (test: SetTest, passed: boolean, base: string) => Promise<void>;
   projectHref: (p: Project, group: string | null) => string;
   onProject: (p: Project, group: string | null) => void;
   onModel: (m: Model) => void;
@@ -44,8 +52,9 @@ export interface QueuePanelProps {
 const ORDER = ["printing", "queued", "printed"];
 const plain = (e: React.MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
 
-export function QueuePanel({ library, queue, trees, folded, onFold, onChange, onRemove, onClear, projectHref, onProject, onModel, notice = null }: QueuePanelProps) {
+export function QueuePanel({ library, queue, trees, folded, onFold, onChange, onRemove, onClear, onVerdict, projectHref, onProject, onModel, notice = null }: QueuePanelProps) {
   const groups = panelGroups(library, trees, queue.rows);
+  const tests = liveTests(library);
   const left = timeLeft(queue.rows);
   const link = (p: Project, group: string | null) => (e: React.MouseEvent) => {
     if (!plain(e)) return;
@@ -106,7 +115,7 @@ export function QueuePanel({ library, queue, trees, folded, onFold, onChange, on
                     </a>
                   )}
                   {s.rows.map((r) => (
-                    <QueueRow key={r.index} r={r} base={queue.revision} onChange={onChange} onRemove={onRemove} onModel={onModel} />
+                    <QueueRow key={r.index} r={r} held={g.project && r.model ? holding(trees(g.project), r.model) : []} base={queue.revision} onChange={onChange} onRemove={onRemove} onModel={onModel} asks={onVerdict && tests.filter((t) => waits(t.need, r.row))} onVerdict={onVerdict} />
                   ))}
                 </div>
               ))}
@@ -144,7 +153,7 @@ function RowTime({ row: { time, qty } }: { row: PanelRow["row"] }) {
   );
 }
 
-function QueueRow({ r, base, onChange, onRemove, onModel }: { r: PanelRow; base: string; onChange?: QueuePanelProps["onChange"]; onRemove?: QueuePanelProps["onRemove"]; onModel: (m: Model) => void }) {
+function QueueRow({ r, held, base, onChange, onRemove, onModel, asks = [], onVerdict }: { r: PanelRow; asks?: readonly SetTest[]; onVerdict?: QueuePanelProps["onVerdict"]; held: readonly Held[]; base: string; onChange?: QueuePanelProps["onChange"]; onRemove?: QueuePanelProps["onRemove"]; onModel: (m: Model) => void }) {
   const { row, model, index } = r;
   const [busy, setBusy] = useState(false);
   const run = (write: () => Promise<void>) => {
@@ -171,6 +180,12 @@ function QueueRow({ r, base, onChange, onRemove, onModel }: { r: PanelRow; base:
       <span className="hb-meta sub" title={sub}>
         {sub}
       </span>
+      {held.length > 0 && (
+        <span className="held" data-held={held.length} title={held.map((h) => `${needText(h.need)} (${h.where.name})`).join("\n")}>
+          <Hourglass size={13} aria-hidden />
+          <span>Not ready — {held.map((h) => needText(h.need)).join(", ")}</span>
+        </span>
+      )}
       <div className="qty" role="group" aria-label="Quantity">
         <button type="button" disabled={!change || row.qty <= 1} onClick={() => change?.({ qty: row.qty - 1 })} title="One fewer" aria-label="One fewer">
           <Minus size={13} aria-hidden />
@@ -187,6 +202,15 @@ function QueueRow({ r, base, onChange, onRemove, onModel }: { r: PanelRow; base:
       <button type="button" className="iconbtn sm" disabled={!remove} onClick={() => remove?.()} title="Remove" aria-label={`Remove ${r.name}`}>
         <X size={14} aria-hidden />
       </button>
+      {onVerdict &&
+        asks.map((t) => (
+          <div key={`${t.project.id}|${JSON.stringify(t.target)}|${t.need.id}`} className="q-ask" data-queue-ask={t.need.id}>
+            <span>
+              <b>Did it pass?</b> {t.need.text || `Test print for ${t.project.title}`}
+            </span>
+            <Verdict name={r.name} onPass={() => onVerdict(t, true, base)} onFail={() => onVerdict(t, false, base)} />
+          </div>
+        ))}
     </div>
   );
 }

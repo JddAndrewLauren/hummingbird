@@ -50,7 +50,12 @@
 //! models). Search indexes groups from here. Since #932 each model also
 //! carries its entry's **starred** and **archived** flags, and the tree the
 //! project's own and each group's: the scan returns archived things, marked,
-//! so the page can show and restore them.
+//! so the page can show and restore them. Since #953 all three also carry
+//! their own **needs** (`crate::needs`), met ones included.
+//!
+//! **supplies** (#954): the notebook's `supplies.yaml`, as
+//! `crate::supplies` reads it, in the same answer as the needs that name
+//! them, so the page never draws one without the other.
 //!
 //! **Ownership** (#930): a model belongs to the project whose
 //! `library.yaml` lists it, else to the project whose folder holds it
@@ -84,6 +89,8 @@ use serde::Serialize;
 use crate::groups::{self, Tree};
 use crate::models::is_model;
 use crate::moves;
+use crate::needs::NeedView;
+use crate::supplies::{self, Supplies};
 use crate::writeup::{self, FrontMatter};
 
 /// The folder of the main clone that holds the projects.
@@ -148,6 +155,8 @@ pub struct Model {
     /// Its entry's flags (#932); `false` without one.
     pub starred: bool,
     pub archived: bool,
+    /// Its entry's needs (#953); empty without one.
+    pub needs: Vec<NeedView>,
 }
 
 /// One file of a model, in the synced model folder.
@@ -197,6 +206,8 @@ pub struct Library {
     pub projects: Vec<Project>,
     pub loose: Vec<LooseFolder>,
     pub notes: Vec<Note>,
+    /// `supplies.yaml` (#954): what the needs of kind `supply` name.
+    pub supplies: Supplies,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -231,7 +242,7 @@ pub fn library(main_clone: &Path, models: &Path) -> io::Result<Library> {
         .into_iter()
         .map(|(path, files)| LooseFolder { path, models: group(files) })
         .collect();
-    Ok(Library { projects, loose, notes: notes(main_clone) })
+    Ok(Library { projects, loose, notes: notes(main_clone), supplies: supplies::read(main_clone) })
 }
 
 /// Every note under [`NOTES_DIRS`] in `main_clone`, sorted by path. A
@@ -349,7 +360,7 @@ fn project_owned(main_clone: &Path, models: &Path, id: &str, owners: &BTreeMap<S
         tree.missing.retain(|m| moves::safe_stem(&m.path));
         for m in &mut model_list {
             if let Some(at) = placed.get(&m.path) {
-                (m.group, m.starred, m.archived) = (at.group.clone(), at.starred, at.archived);
+                (m.group, m.starred, m.archived, m.needs) = (at.group.clone(), at.starred, at.archived, at.needs.clone());
             }
         }
         let gone = groups::gone_groups(&tree);
@@ -408,7 +419,7 @@ fn group(files: Vec<(String, std::path::PathBuf)>) -> Vec<Model> {
                 Some((f, n)) => (f.to_string(), n.to_string()),
                 None => (String::new(), path.clone()),
             };
-            Model { path, name, folder, formats, preview, group: None, starred: false, archived: false }
+            Model { path, name, folder, formats, preview, group: None, starred: false, archived: false, needs: Vec::new() }
         })
         .collect()
 }

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use print_library::print_time::{self, cache_path, time_next};
-use print_library::server::{handle, Site};
+use print_library::server::{handle, handle_with_body, Site};
 use print_library::watch::Hub;
 use serde_json::{json, Value};
 
@@ -261,4 +261,26 @@ fn a_failure_other_than_placing_is_not_tried_again_from_the_stl() {
     lib.next();
     assert_eq!(lib.time()["why"], "Bambu Studio could not slice it: Broken mesh.");
     assert_eq!(lib.runs().len(), 1);
+}
+
+#[test]
+fn a_test_prints_verdict_answers_the_queue_with_its_times() {
+    let lib = Lib::new(&["box", "next"]);
+    lib.put("box.stl", "mesh");
+    lib.put("next.stl", "mesh");
+    assert!(lib.next() && lib.next());
+    let clone = &lib.site.main_clone;
+    fs::create_dir_all(clone.join("projects/shelf")).unwrap();
+    fs::write(clone.join("projects/shelf/README.md"), "---\ntitle: Shelf\n---\n").unwrap();
+    fs::write(clone.join("projects/shelf/library.yaml"), "version: 1\nneeds:\n  - { id: n1, kind: test, model: p/box, done: false }\n").unwrap();
+    fs::write(clone.join("queue.yaml"), "version: 1\nrows:\n  - { model: p/box, state: printed }\n  - { model: p/next }\n").unwrap();
+    let revision = |file: &str| print_library::groups::revision(&fs::read(clone.join(file)).unwrap());
+
+    let body = json!({ "revision": revision("projects/shelf/library.yaml"), "queue": revision("queue.yaml") }).to_string();
+    let r = handle_with_body(&lib.site, "POST", "/api/projects/shelf/needs/n1/fail", Some("127.0.0.1:4926"), Some("http://127.0.0.1:4926"), body.as_bytes());
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    let rows = serde_json::from_slice::<Value>(&r.body).unwrap()["queue"]["rows"].clone();
+    let ready = json!({ "state": "ready", "seconds": 3660, "basis": "defaults" });
+    assert!(rows[0]["print"].is_string(), "the printed row has its print's id");
+    assert_eq!((&rows[0]["time"], &rows[1]["time"]), (&ready, &ready));
 }

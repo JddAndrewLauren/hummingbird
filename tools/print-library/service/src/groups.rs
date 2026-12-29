@@ -28,7 +28,13 @@
 //! from the page and from every count, and hides everything inside an
 //! archived group ([`gone_groups`], [`is_live`]); it never moves or deletes
 //! a file. Flagging a model with no entry writes one at the top level, and
-//! an entry left carrying nothing is dropped.
+//! an entry left carrying nothing is dropped, unless it is what places the
+//! model in this project.
+//!
+//! **Needs** (#953). The project itself, each group and each model entry may
+//! carry a `needs` list; `crate::needs` says what a need is and changes
+//! them. The key is written only where there are some, so a file without
+//! needs reads and is written as before.
 //!
 //! **Tolerant reading.** The notebook is edited by hand. A parent or group id
 //! that names nothing, or a loop of parents, puts the group or model at the
@@ -49,13 +55,19 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
+
+use crate::files::{self, BothError, Prepared, Torn};
+use crate::moves;
+use crate::needs::{self, Need, NeedView};
+use crate::queue;
+use crate::supplies;
 
 /// The file's name in a project's folder.
 pub const FILE: &str = "library.yaml";
@@ -80,6 +92,9 @@ pub struct LibraryFile {
     pub starred: bool,
     #[serde(default)]
     pub archived: bool,
+    /// The project's own needs (#953).
+    #[serde(default, deserialize_with = "needs::list", skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
     #[serde(default)]
     pub groups: Vec<Group>,
     #[serde(default)]
@@ -97,11 +112,19 @@ impl Default for LibraryFile {
             version: VERSION,
             starred: false,
             archived: false,
+            needs: Vec::new(),
             groups: Vec::new(),
             models: Vec::new(),
             wanted: Vec::new(),
             extra: BTreeMap::new(),
         }
+    }
+}
+
+impl LibraryFile {
+    /// Every need in the file: the project's own, each group's, each entry's.
+    pub(crate) fn all_needs(&self) -> impl Iterator<Item = &Need> {
+        self.needs.iter().chain(self.groups.iter().flat_map(|g| &g.needs)).chain(self.models.iter().flat_map(|m| &m.needs))
     }
 }
 
@@ -124,6 +147,8 @@ pub struct Group {
     pub starred: bool,
     #[serde(default)]
     pub archived: bool,
+    #[serde(default, deserialize_with = "needs::list", skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -142,6 +167,8 @@ pub struct ModelEntry {
     pub starred: bool,
     #[serde(default)]
     pub archived: bool,
+    #[serde(default, deserialize_with = "needs::list", skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -168,6 +195,8 @@ pub struct Tree {
     /// The project's own flags (#932).
     pub starred: bool,
     pub archived: bool,
+    /// The project's own needs (#953).
+    pub needs: Vec<NeedView>,
     /// In the file's order, each `parent` resolved: one that names no group
     /// or closes a loop reads as `null`.
     pub groups: Vec<GroupView>,
@@ -188,6 +217,7 @@ pub struct GroupView {
     pub starred: bool,
     /// Its own flag; a group inside an archived one is hidden too ([`gone_groups`]).
     pub archived: bool,
+    pub needs: Vec<NeedView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -208,13 +238,14 @@ pub struct MissingView {
     pub archived: bool,
 }
 
-/// Where an entry puts an existing model, and its flags (#932).
+/// Where an entry puts an existing model, its flags (#932) and needs (#953).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Placed {
     /// The resolved group; `None` is the top level.
     pub group: Option<String>,
     pub starred: bool,
     pub archived: bool,
+    pub needs: Vec<NeedView>,
 }
 
 /// One read of a project's file.
@@ -255,26 +286,28 @@ pub fn parse(text: &str) -> Result<LibraryFile, String> {
 
 /// Reads the `library.yaml` in `project_dir`.
 pub fn read(project_dir: &Path) -> io::Result<Read> {
+    Ok(read_with_bytes(project_dir)?.0)
+}
+
+/// [`read`], with the bytes it read (`None` when there is no file).
+fn read_with_bytes(project_dir: &Path) -> io::Result<(Read, Option<Vec<u8>>)> {
     let bytes = match fs::read(project_dir.join(FILE)) {
         Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Read::Absent),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Read::Absent, None)),
         Err(e) => return Err(e),
     };
     let revision = revision(&bytes);
-    let text = match String::from_utf8(bytes) {
-        Ok(t) => t,
-        Err(_) => return Ok(Read::Broken { error: format!("{FILE} is not UTF-8"), revision }),
-    };
-    Ok(match parse(&text) {
+    let read = match std::str::from_utf8(&bytes).map_err(|_| format!("{FILE} is not UTF-8")).and_then(parse) {
         Ok(file) => Read::Ok { file, revision },
         Err(error) => Read::Broken { error, revision },
-    })
+    };
+    Ok((read, Some(bytes)))
 }
 
 /// What the scan shows of `read`, given the stems that have files.
 /// Returns the tree, and each existing stem's entry: its group (the
-/// resolved one) and flags. A stem with no entry is at the top level,
-/// unflagged.
+/// resolved one), flags and needs. A stem with no entry is at the top
+/// level, with neither.
 pub fn view(read: &Read, stems: &HashSet<String>) -> (Tree, BTreeMap<String, Placed>) {
     let mut placed = BTreeMap::new();
     let empty = |revision: String, error: Option<String>| Tree {
@@ -282,6 +315,7 @@ pub fn view(read: &Read, stems: &HashSet<String>) -> (Tree, BTreeMap<String, Pla
         error,
         starred: false,
         archived: false,
+        needs: vec![],
         groups: vec![],
         wanted: vec![],
         missing: vec![],
@@ -307,6 +341,7 @@ pub fn view(read: &Read, stems: &HashSet<String>) -> (Tree, BTreeMap<String, Pla
             status: g.status.clone(),
             starred: g.starred,
             archived: g.archived,
+            needs: needs::view(&g.needs),
         })
         .collect();
     let wanted = file
@@ -318,13 +353,13 @@ pub fn view(read: &Read, stems: &HashSet<String>) -> (Tree, BTreeMap<String, Pla
     for m in &file.models {
         let group = known(&m.group);
         if stems.contains(&m.path) {
-            placed.entry(m.path.clone()).or_insert(Placed { group, starred: m.starred, archived: m.archived });
+            placed.entry(m.path.clone()).or_insert(Placed { group, starred: m.starred, archived: m.archived, needs: needs::view(&m.needs) });
         } else {
             let name = m.name.clone().unwrap_or_else(|| m.path.rsplit('/').next().unwrap_or(&m.path).to_string());
             missing.push(MissingView { path: m.path.clone(), name, group, starred: m.starred, archived: m.archived });
         }
     }
-    let tree = Tree { revision: read.revision().to_string(), error: None, starred: file.starred, archived: file.archived, groups, wanted, missing };
+    let tree = Tree { revision: read.revision().to_string(), error: None, starred: file.starred, archived: file.archived, needs: needs::view(&file.needs), groups, wanted, missing };
     (tree, placed)
 }
 
@@ -398,9 +433,17 @@ pub enum WriteError {
     NoGroup(String),
     /// The model named has no file in this project (#932).
     NoModel(String),
+    /// The need named is not on that project, group or model (#953).
+    NoNeed(String),
+    /// `supplies.yaml` refused its part of the write (#954).
+    Supplies(supplies::WriteError),
+    /// `queue.yaml` refused its part of the write (#955).
+    Queue(queue::WriteError),
     /// The request itself is wrong.
     Invalid(String),
     Io(io::Error),
+    /// Two files, half written and not undone (#954).
+    Torn(Torn),
 }
 
 impl std::fmt::Display for WriteError {
@@ -410,8 +453,12 @@ impl std::fmt::Display for WriteError {
             WriteError::Broken(e) => write!(f, "{e}; fix it by hand, nothing was written"),
             WriteError::NoGroup(id) => write!(f, "no group `{id}` in this project"),
             WriteError::NoModel(path) => write!(f, "no model `{path}` in this project"),
+            WriteError::NoNeed(id) => write!(f, "no need `{id}` there"),
             WriteError::Invalid(m) => write!(f, "{m}"),
+            WriteError::Supplies(e) => e.fmt(f),
+            WriteError::Queue(e) => e.fmt(f),
             WriteError::Io(e) => write!(f, "writing {FILE}: {e}"),
+            WriteError::Torn(t) => write!(f, "not saved, and not undone: {t}"),
         }
     }
 }
@@ -420,6 +467,37 @@ impl From<io::Error> for WriteError {
     fn from(e: io::Error) -> Self {
         WriteError::Io(e)
     }
+}
+
+impl From<supplies::WriteError> for WriteError {
+    fn from(e: supplies::WriteError) -> Self {
+        WriteError::Supplies(e)
+    }
+}
+
+impl From<queue::WriteError> for WriteError {
+    fn from(e: queue::WriteError) -> Self {
+        WriteError::Queue(e)
+    }
+}
+
+impl From<BothError> for WriteError {
+    fn from(e: BothError) -> Self {
+        match e {
+            BothError::Io(e) => WriteError::Io(e),
+            BothError::Torn(t) => WriteError::Torn(t),
+        }
+    }
+}
+
+/// A write done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrote<T> {
+    /// What it made: a new thing's id, or nothing.
+    pub made: T,
+    /// The revision of the bytes it wrote. Not what the file holds when it
+    /// is next read: someone else may have saved it since.
+    pub revision: String,
 }
 
 /// A new group.
@@ -456,7 +534,7 @@ pub struct NewWanted {
     pub group: Option<String>,
 }
 
-/// What a flag write changes: the project itself, one group, or one model.
+/// What a flag or need write changes: the project itself, one group, or one model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Project,
@@ -474,11 +552,10 @@ pub struct Flags {
 
 /// Stars or archives the project, a group or a model (#932). A model is
 /// flagged on its entry, which is written (at the top level) when it has
-/// none; an entry left carrying nothing (no group, name, note, flag or
-/// unknown key) is dropped, as an unlisted model is the same thing. `stems`
+/// none; an entry left carrying nothing is dropped ([`drop_bare_entry`]). `stems`
 /// are the project's models that have files: only those can be flagged.
 /// Nothing is moved or deleted on disk.
-pub fn set_flags(project_dir: &Path, base: &str, target: &Target, flags: Flags, stems: &HashSet<String>) -> Result<(), WriteError> {
+pub fn set_flags(project_dir: &Path, base: &str, target: &Target, flags: Flags, stems: &HashSet<String>) -> Result<Wrote<()>, WriteError> {
     if flags.starred.is_none() && flags.archived.is_none() {
         return Err(WriteError::Invalid("name `starred` or `archived`".into()));
     }
@@ -486,29 +563,11 @@ pub fn set_flags(project_dir: &Path, base: &str, target: &Target, flags: Flags, 
         let (starred, archived) = match target {
             Target::Project => (&mut file.starred, &mut file.archived),
             Target::Group(id) => {
-                let g = file.groups.iter_mut().find(|g| &g.id == id).ok_or_else(|| WriteError::NoGroup(id.clone()))?;
+                let g = group_mut(file, id)?;
                 (&mut g.starred, &mut g.archived)
             }
             Target::Model(path) => {
-                if !stems.contains(path) {
-                    return Err(WriteError::NoModel(path.clone()));
-                }
-                let i = match file.models.iter().position(|m| &m.path == path) {
-                    Some(i) => i,
-                    None => {
-                        file.models.push(ModelEntry {
-                            path: path.clone(),
-                            group: None,
-                            name: None,
-                            note: None,
-                            starred: false,
-                            archived: false,
-                            extra: BTreeMap::new(),
-                        });
-                        file.models.len() - 1
-                    }
-                };
-                let m = &mut file.models[i];
+                let m = entry_mut(file, path, stems)?;
                 (&mut m.starred, &mut m.archived)
             }
         };
@@ -519,17 +578,58 @@ pub fn set_flags(project_dir: &Path, base: &str, target: &Target, flags: Flags, 
             *archived = v;
         }
         if let Target::Model(path) = target {
-            file.models.retain(|m| {
-                &m.path != path || m.group.is_some() || m.name.is_some() || m.note.is_some() || m.starred || m.archived || !m.extra.is_empty()
-            });
+            drop_bare_entry(project_dir, file, path);
         }
         Ok(())
     })
 }
 
+/// The group `id` of `file`.
+pub(crate) fn group_mut<'a>(file: &'a mut LibraryFile, id: &str) -> Result<&'a mut Group, WriteError> {
+    file.groups.iter_mut().find(|g| g.id == id).ok_or_else(|| WriteError::NoGroup(id.to_string()))
+}
+
+/// The entry of model `path`, added at the top level when it has none.
+/// `stems` are the project's models that have files: any other is refused.
+pub(crate) fn entry_mut<'a>(file: &'a mut LibraryFile, path: &str, stems: &HashSet<String>) -> Result<&'a mut ModelEntry, WriteError> {
+    if !stems.contains(path) {
+        return Err(WriteError::NoModel(path.to_string()));
+    }
+    let i = match file.models.iter().position(|m| m.path == path) {
+        Some(i) => i,
+        None => {
+            file.models.push(ModelEntry {
+                path: path.to_string(),
+                group: None,
+                name: None,
+                note: None,
+                starred: false,
+                archived: false,
+                needs: Vec::new(),
+                extra: BTreeMap::new(),
+            });
+            file.models.len() - 1
+        }
+    };
+    Ok(&mut file.models[i])
+}
+
+/// Drops model `path`'s entry if it carries nothing: no group, name, note,
+/// flag, need or unknown key. An unlisted model is the same thing, but only
+/// where the entry is not what places the model in this project: one moved
+/// in by its entry alone keeps it (`crate::moves::placed_by_entry`).
+pub(crate) fn drop_bare_entry(project_dir: &Path, file: &mut LibraryFile, path: &str) {
+    if moves::placed_by_entry(project_dir, path) {
+        return;
+    }
+    file.models.retain(|m| {
+        m.path != path || m.group.is_some() || m.name.is_some() || m.note.is_some() || m.starred || m.archived || !m.needs.is_empty() || !m.extra.is_empty()
+    });
+}
+
 /// Adds a group at the end of the array and returns its id. A new
 /// iteration is the current one; its siblings become superseded.
-pub fn create_group(project_dir: &Path, base: &str, new: NewGroup) -> Result<String, WriteError> {
+pub fn create_group(project_dir: &Path, base: &str, new: NewGroup) -> Result<Wrote<String>, WriteError> {
     edit(project_dir, base, |file| {
         let name = clean_name(&new.name)?;
         let kind = check_kind(&new.kind)?;
@@ -545,6 +645,7 @@ pub fn create_group(project_dir: &Path, base: &str, new: NewGroup) -> Result<Str
             status: None,
             starred: false,
             archived: false,
+            needs: Vec::new(),
             extra: BTreeMap::new(),
         });
         if kind == "iteration" {
@@ -555,7 +656,7 @@ pub fn create_group(project_dir: &Path, base: &str, new: NewGroup) -> Result<Str
 }
 
 /// Changes one group in place.
-pub fn update_group(project_dir: &Path, base: &str, id: &str, patch: GroupPatch) -> Result<(), WriteError> {
+pub fn update_group(project_dir: &Path, base: &str, id: &str, patch: GroupPatch) -> Result<Wrote<()>, WriteError> {
     edit(project_dir, base, |file| {
         let i = file.groups.iter().position(|g| g.id == id).ok_or_else(|| WriteError::NoGroup(id.to_string()))?;
         if let Some(name) = &patch.name {
@@ -604,7 +705,7 @@ pub fn update_group(project_dir: &Path, base: &str, id: &str, patch: GroupPatch)
 }
 
 /// Adds a wanted model and returns its id.
-pub fn create_wanted(project_dir: &Path, base: &str, new: NewWanted) -> Result<String, WriteError> {
+pub fn create_wanted(project_dir: &Path, base: &str, new: NewWanted) -> Result<Wrote<String>, WriteError> {
     edit(project_dir, base, |file| {
         let name = clean_name(&new.name)?;
         let group = check_group(file, new.group.as_deref())?;
@@ -681,12 +782,18 @@ fn check_group(file: &LibraryFile, id: Option<&str>) -> Result<Option<String>, W
     }
 }
 
-/// A fresh id: `prefix` and six base-36 characters, used by no group or
-/// wanted model in the file.
+/// A fresh id: `prefix` and six base-36 characters, used by no group,
+/// wanted model or need in the file.
 pub fn new_id(file: &LibraryFile, prefix: char) -> String {
+    let taken: HashSet<String> =
+        file.groups.iter().map(|g| g.id.clone()).chain(file.wanted.iter().map(|w| w.id.clone())).chain(file.all_needs().map(Need::id)).collect();
+    fresh_id(prefix, |id| taken.contains(id))
+}
+
+/// `prefix` and six base-36 characters that are not `taken`.
+pub(crate) fn fresh_id(prefix: char, taken: impl Fn(&str) -> bool) -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let taken: HashSet<&str> = file.groups.iter().map(|g| g.id.as_str()).chain(file.wanted.iter().map(|w| w.id.as_str())).collect();
     loop {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
         let mut x = nanos ^ COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(std::process::id());
@@ -700,7 +807,7 @@ pub fn new_id(file: &LibraryFile, prefix: char) -> String {
             id.push(DIGITS[(x % 36) as usize] as char);
             x /= 36;
         }
-        if !taken.contains(id.as_str()) {
+        if !taken(&id) {
             return id;
         }
     }
@@ -708,8 +815,15 @@ pub fn new_id(file: &LibraryFile, prefix: char) -> String {
 
 /// Reads the file, checks `base` against it, applies `change`, and writes
 /// the result atomically. Nothing is written when any step refuses.
-fn edit<T>(project_dir: &Path, base: &str, change: impl FnOnce(&mut LibraryFile) -> Result<T, WriteError>) -> Result<T, WriteError> {
-    let read = read(project_dir)?;
+pub(crate) fn edit<T>(project_dir: &Path, base: &str, change: impl FnOnce(&mut LibraryFile) -> Result<T, WriteError>) -> Result<Wrote<T>, WriteError> {
+    let (made, revision, write) = prepare(project_dir, base, change)?.at(project_dir.join(FILE));
+    files::write_all(&[write])?;
+    Ok(Wrote { made, revision })
+}
+
+/// [`edit`] up to the write: the file read once, checked and changed.
+pub(crate) fn prepare<T>(project_dir: &Path, base: &str, change: impl FnOnce(&mut LibraryFile) -> Result<T, WriteError>) -> Result<Prepared<T>, WriteError> {
+    let (read, original) = read_with_bytes(project_dir)?;
     if read.revision() != base {
         return Err(WriteError::Stale { current: read.revision().to_string() });
     }
@@ -718,13 +832,9 @@ fn edit<T>(project_dir: &Path, base: &str, change: impl FnOnce(&mut LibraryFile)
         Read::Ok { file, .. } => file,
         Read::Broken { error, .. } => return Err(WriteError::Broken(error)),
     };
-    let out = change(&mut file)?;
+    let made = change(&mut file)?;
     let text = serde_yaml_ng::to_string(&file).map_err(|e| WriteError::Io(io::Error::other(e)))?;
-    let mut tmp = tempfile::Builder::new().prefix(".library.yaml.").tempfile_in(project_dir)?;
-    tmp.write_all(text.as_bytes())?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(project_dir.join(FILE)).map_err(|e| WriteError::Io(e.error))?;
-    Ok(out)
+    Ok(Prepared { made, text, original })
 }
 
 #[cfg(test)]
@@ -796,6 +906,7 @@ mod tests {
                 status: None,
                 starred: false,
                 archived: false,
+                needs: Vec::new(),
                 extra: BTreeMap::new(),
             });
         }

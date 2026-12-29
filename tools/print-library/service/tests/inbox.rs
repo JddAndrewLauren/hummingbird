@@ -124,6 +124,37 @@ fn keep_takes_a_title_a_link_and_a_project() {
     assert!(project["models"].as_array().unwrap().iter().any(|m| m["path"] == kept["model"]));
 }
 
+/// Keep into a project that has needs (#953) leaves its `library.yaml` alone,
+/// so a need write based on what the page drew before it still lands.
+#[test]
+fn keep_leaves_the_projects_needs_and_their_revision_alone() {
+    let fx = Fx::new();
+    let yaml = fx.site.main_clone.join("projects/herb-planter/library.yaml");
+    let text = fs::read_to_string(&yaml).unwrap() + "from_a_newer_version: kept\n";
+    fs::write(&yaml, &text).unwrap();
+    let herb = || json_of(&fx.get("/api/projects"))["projects"].as_array().unwrap().iter().find(|p| p["id"] == "herb-planter").unwrap().clone();
+    let drawn = herb()["tree"].clone();
+    assert!(!drawn["needs"].as_array().unwrap().is_empty());
+
+    let kept = json_of(&fx.keep("bag_clip.stl", json!({ "project": "herb-planter" })));
+    let model = kept["model"].as_str().unwrap();
+    assert_eq!(fs::read_to_string(&yaml).unwrap(), text);
+    assert_eq!(herb()["tree"]["needs"], drawn["needs"]);
+
+    let r = fx.post("/api/projects/herb-planter/needs", json!({ "revision": drawn["revision"], "model": model, "text": "Measure the bag" }));
+    assert_eq!(r.status, 201, "{}", String::from_utf8_lossy(&r.body));
+    let project = herb();
+    let clip = project["models"].as_array().unwrap().iter().find(|m| m["path"] == model).unwrap();
+    assert_eq!(clip["needs"][0]["text"], "Measure the bag");
+    assert_eq!(project["tree"]["needs"], drawn["needs"]);
+    assert!(fs::read_to_string(&yaml).unwrap().contains("from_a_newer_version: kept"));
+
+    // The commit offers both writes, under their own names.
+    let commit = json_of(&fx.get("/api/commit"));
+    let files: Vec<&str> = commit["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert!(files.contains(&"projects/herb-planter/library.yaml") && files.contains(&kept["readme"].as_str().unwrap()), "{files:?}");
+}
+
 #[test]
 fn keep_never_uses_an_existing_folder() {
     let fx = Fx::new();

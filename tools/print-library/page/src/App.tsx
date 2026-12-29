@@ -42,16 +42,35 @@
 // afresh, and an open reader reads its document again. The queue is
 // refetched on the same notice, so a hand edit of `queue.yaml` shows up
 // too, and each queue write names the revision drawn when it was clicked.
-import { useCallback, useEffect, useMemo, useState } from "react";
+//
+// Needs (#953) are written through `treeWrite`, which runs a project's
+// `library.yaml` writes one at a time (`own-writes.ts`). Queuing something
+// with unmet needs adds it and then says what they are (`needs.ts`), for as
+// long as they are unmet. The front page's Ready to print filter lives in
+// the URL (`?ready=1`).
+//
+// Supplies (#954) come with the scan, and `library` here is always the scan
+// joined with them (`joinSupplies`), so one change to a supply redraws every
+// need, card, filter and warning at once. Their writes go through the same
+// one-at-a-time rule, and one that makes a supply with its need runs in both
+// files' turns.
+//
+// Test prints (#955) are joined to their models the same way (`joinTests`).
+// Passed is a need's write; Failed also reads the queue it judges, so its
+// answer brings the queue with it, and a stale one reloads both.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Acts, MoveActs } from "./Acts";
 import { CommitControl } from "./CommitControl";
-import { createGroup, createWanted, moveThing, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type Written } from "./api";
+import { addNeed, addSupplyNeed, addTestNeed, changeNeed, changeSupply, createGroup, createWanted, failNeed, moveThing, removeNeed, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type SuppliesWritten, type Written } from "./api";
 import { starredThings, type StarredThing } from "./flags";
 import { count } from "./format";
 import { Header } from "./Header";
 import { InboxSection } from "./InboxSection";
 import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
+import { NeedsList, QueueWarningNote, type NeedWrites } from "./NeedsList";
+import { inheritedByModel, queueWarning } from "./needs";
+import { OwnWrites, SUPPLIES } from "./own-writes";
 import { looseThing, modelThing, type Thing } from "./move";
 import { MoveCard } from "./MoveCard";
 import { createRefresher, fetchScanText, watchChanges } from "./live";
@@ -62,8 +81,10 @@ import { isOrder, type Order } from "./order";
 import { ProjectPage } from "./ProjectPage";
 import { QueuePanel } from "./QueuePanel";
 import { addToQueue, changeRow, clearPrinted, fetchQueue, fetchQueueText, leftToPrint, QueueContext, removeRow, type Queue, type QueueApi } from "./queue";
-import { parseRoute, routeHref, type Route } from "./route";
+import { parseReady, parseRoute, readyHref, routeHref, type Route } from "./route";
 import { Shelf } from "./Shelf";
+import { joinSupplies, SuppliesContext, waitedFor, type Place, type SuppliesApi } from "./supplies";
+import { joinTests, testable, type SetTest } from "./test-prints";
 import { applyTheme, initialTheme, type Theme } from "./theme";
 import { buildTree, nodeFor, pathTo, type Tree } from "./tree";
 import { Viewer } from "./Viewer";
@@ -97,7 +118,9 @@ function docDepth(): number {
 }
 
 export function App() {
-  const [library, setLibrary] = useState<Library | null>(null);
+  /** As the service answered it; everything drawn reads `library`. */
+  const [scanned, setLibrary] = useState<Library | null>(null);
+  const library = useMemo(() => scanned && joinTests(joinSupplies(scanned)), [scanned]);
   const [error, setError] = useState<string | null>(null);
   const [order, setOrder] = useState<Order>(orderFromUrl);
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -114,7 +137,21 @@ export function App() {
   const [queueOpen, setQueueOpen] = useState(initialQueueOpen);
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
+  /** The models last added to the queue, while any of them is held (#953). */
+  const [warned, setWarned] = useState<string[] | null>(null);
+  const warning = useMemo(() => library && warned && queueWarning(library.projects, warned), [library, warned]);
+  useEffect(() => {
+    if (warned && library && !warning) setWarned(null);
+  }, [warned, library, warning]);
+  const [ready, setReady] = useState(() => parseReady(location.search));
+  const own = useRef(new OwnWrites());
 
+  /** Draws the library as just read from disk. */
+  const draw = useCallback((read: Library) => {
+    for (const p of read.projects) own.current.saw(p.id, p.tree.revision);
+    if (read.supplies) own.current.saw(SUPPLIES, read.supplies.revision);
+    setLibrary(read);
+  }, []);
   // One refresher for the change notices (#935) and the page's own writes
   // (#931): it reads the scan, and redraws only when it changed.
   const refresh = useMemo(
@@ -122,7 +159,7 @@ export function App() {
       createRefresher(
         fetchScanText,
         (text) => {
-          setLibrary(JSON.parse(text) as Library);
+          draw(JSON.parse(text) as Library);
           setError(null);
         },
         (e) => setError(e.message),
@@ -146,7 +183,10 @@ export function App() {
   }, [refresh]);
   useEffect(() => applyTheme(theme, false), [theme]);
   useEffect(() => {
-    const pop = () => setRoute(parseRoute(location.search));
+    const pop = () => {
+      setRoute(parseRoute(location.search));
+      setReady(parseReady(location.search));
+    };
     addEventListener("popstate", pop);
     return () => removeEventListener("popstate", pop);
   }, []);
@@ -180,7 +220,7 @@ export function App() {
   );
   const home = useCallback(() => go({ project: null, model: null }), [go]);
   const openGroup = useCallback((group: string | null) => go({ project: route.project, group, model: null }), [go, route.project]);
-  useEffect(() => setNotice(null), [route.project, route.group]);
+  useEffect(() => setNotice(null), [route.project, route.group, route.model]);
   const closeModel = useCallback(() => {
     if (history.state === PUSHED) history.back();
     else {
@@ -247,6 +287,10 @@ export function App() {
     url.searchParams.set("order", o);
     history.replaceState(history.state, "", url);
   };
+  const toggleReady = () => {
+    setReady(!ready);
+    history.replaceState(history.state, "", readyHref(location.href, !ready));
+  };
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
     applyTheme(next, true);
@@ -256,22 +300,68 @@ export function App() {
   const project: Project | null = (library && route.project && library.projects.find((p) => p.id === route.project)) || null;
 
   /** Runs a write; swaps the answer in, or reloads after a refusal. */
-  const write = async <T extends Written | Moved>(run: () => Promise<T>): Promise<T> => {
+  const write = async <T extends Written | Moved | SuppliesWritten>(run: () => Promise<T>): Promise<T> => {
     try {
       const done = await run();
-      const fresh = "projects" in done ? done.projects : [done.project];
-      setLibrary((lib) => lib && { ...lib, projects: lib.projects.map((p) => fresh.find((f) => f.id === p.id) ?? p) });
+      const fresh = "projects" in done ? done.projects : "project" in done ? [done.project] : [];
+      const supplies = "supplies" in done ? done.supplies : undefined;
+      setLibrary((lib) => lib && { ...lib, supplies: supplies ?? lib.supplies, projects: lib.projects.map((p) => fresh.find((f) => f.id === p.id) ?? p) });
+      if ("queue" in done && done.queue) setQueue(done.queue);
       setNotice(null);
       return done;
     } catch (e) {
       const stale = e instanceof WriteRefused && e.stale;
       setNotice(stale ? `Not saved — ${(e as Error).message}. Reloaded what is on disk.` : `Not saved — ${(e as Error).message}.`);
-      if (stale) fetchLibrary().then(setLibrary, () => {});
+      if (stale) fetchLibrary().then(draw, () => {});
       throw e;
     }
   };
   const editGroup = async (id: string, patch: GroupPatch, revision?: string) => {
-    if (project) await write(() => updateGroup(project, id, patch, revision));
+    if (project) await treeWrite(project, revision ?? project.tree.revision, (rev) => updateGroup(project, id, patch, rev));
+  };
+  /** Runs a write to one project's `library.yaml` after the page's own
+   * earlier ones, so a save and the click that caused it both land (#953). */
+  const treeWrite = async (p: Project, base: string, run: (revision: string) => Promise<Written>) => {
+    await own.current.run(p.id, base, (rev) => write(() => run(rev)), (done) => done.revision);
+  };
+  const needWrites =
+    (p: Project) =>
+    (target: FlagTarget): NeedWrites => ({
+      add: (text, base) => treeWrite(p, base, (rev) => addNeed(p, target, text, rev)),
+      addSupply: (choice, base, suppliesBase) =>
+        treeWrite(p, base, (rev) =>
+          "id" in choice
+            ? addSupplyNeed(p, target, choice, rev, suppliesBase)
+            : own.current.run(SUPPLIES, suppliesBase, (from) => addSupplyNeed(p, target, choice, rev, from), (done) => done.supplies_revision ?? suppliesBase),
+        ),
+      addTest: (model, text, base) => treeWrite(p, base, (rev) => addTestNeed(p, target, model, text, rev)),
+      fail: (id, base, queueBase) =>
+        treeWrite(p, base, (rev) => failNeed(p, target, id, rev, queueBase)).catch((e) => {
+          if (e instanceof WriteRefused && e.stale) fetchQueue().then(setQueue, () => {});
+          throw e;
+        }),
+      change: (id, patch, base) => treeWrite(p, base, (rev) => changeNeed(p, target, id, patch, rev)),
+      remove: (id, base) => treeWrite(p, base, (rev) => removeNeed(p, target, id, rev)),
+    });
+  const suppliesApi: SuppliesApi | null = useMemo(
+    () =>
+      library?.supplies
+        ? {
+            file: library.supplies,
+            waiting: waitedFor(library),
+            change: library.supplies.error
+              ? undefined
+              : async (id, patch, base) => {
+                  await own.current.run(SUPPLIES, base, (rev) => write(() => changeSupply(id, patch, rev)), (done) => done.revision);
+                },
+          }
+        : null,
+    [library],
+  );
+  const placeRoute = (p: Place): Route => ({ project: p.project.id, group: p.group, model: p.model?.path ?? null });
+  const openPlace = (p: Place) => {
+    go({ ...placeRoute(p), model: null });
+    if (p.model) go(placeRoute(p));
   };
   const add = async (r: NewRequest) => {
     if (!project) return;
@@ -341,7 +431,24 @@ export function App() {
     }
   };
   const quiet = (p: Promise<void>): Promise<void> => p.catch(() => {});
-  const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, revision: queue.revision, add: (models, base) => queueWrite(() => addToQueue(base, models)) } : null;
+  /** Adds, whatever the models need, then says what is unmet (#953). */
+  const queueAdd = async (models: string[], base: string) => {
+    setWarned(null);
+    await queueWrite(() => addToQueue(base, models));
+    setWarned(models);
+  };
+  /** A test print's verdict from its queue row (#955), said there if refused. */
+  const verdict = async (t: SetTest, passed: boolean, base: string) => {
+    const writes = needWrites(t.project)(t.target);
+    const revision = t.project.tree.revision;
+    try {
+      await (passed ? writes.change(t.need.id, { done: true }, revision) : writes.fail(t.need.id, revision, base));
+      setQueueNotice(null);
+    } catch (e) {
+      setQueueNotice(`Not saved — ${(e as Error).message}.`);
+    }
+  };
+  const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, revision: queue.revision, add: queueAdd } : null;
   const trees = useMemo(() => {
     const cache = new WeakMap<Project, Tree>();
     return (p: Project) => {
@@ -397,6 +504,7 @@ export function App() {
 
   return (
     <QueueContext.Provider value={queueApi}>
+    <SuppliesContext.Provider value={suppliesApi}>
     <div className={`screen${queueOpen ? " with-queue" : ""}`}>
       <div className="col">
       <Header
@@ -447,6 +555,7 @@ export function App() {
             onFlag={project.tree.error ? undefined : (target, flags) => void flag(project, target, flags)}
             showArchived={showArchived}
             onShowArchived={() => setShowArchived((v) => !v)}
+            needWrites={project.tree.error ? undefined : needWrites(project)}
             onMove={(thing, dest) => void move(thing, project.id, dest)}
             onPickMove={setMoving}
           />
@@ -466,6 +575,8 @@ export function App() {
             onStarred={openStarred}
             showArchived={showArchived}
             onShowArchived={() => setShowArchived((v) => !v)}
+            ready={ready}
+            onReady={toggleReady}
             actsFor={(p) => (p.tree.error ? null : actsFor(p))}
             inbox={
               <InboxSection
@@ -477,6 +588,9 @@ export function App() {
               />
             }
             looseActsFor={(m) => <MoveActs what="model" onMove={() => setMoving(looseThing(m))} />}
+            placeHref={(p) => href(placeRoute(p))}
+            onPlace={openPlace}
+            notice={notice}
           />
         )}
       </main>
@@ -491,6 +605,7 @@ export function App() {
           onChange={queue.error ? undefined : (i, change, base) => quiet(queueWrite(() => changeRow(base, i, change)))}
           onRemove={queue.error ? undefined : (i, base) => quiet(queueWrite(() => removeRow(base, i)))}
           onClear={queue.error ? undefined : (base) => void quiet(queueWrite(() => clearPrinted(base)))}
+          onVerdict={queue.error ? undefined : verdict}
           projectHref={(p, group) => href({ project: p.id, group, model: null })}
           onProject={(p, group) => go({ project: p.id, group, model: null })}
           onModel={openModel}
@@ -504,6 +619,20 @@ export function App() {
           project={found.project}
           now={Date.now()}
           onClose={closeModel}
+          notice={notice}
+          needs={
+            found.project && (
+              <NeedsList
+                key={found.model.path}
+                needs={found.model.needs ?? []}
+                inherited={inheritedByModel(trees(found.project), found.model)}
+                revision={found.project.tree.revision}
+                writes={found.project.tree.error ? undefined : needWrites(found.project)({ model: found.model.path })}
+                testable={testable(trees(found.project), found.project, found.model.path)}
+                onModel={openModel}
+              />
+            )
+          }
           actions={
             found.project ? (
               found.project.tree.error ? undefined : (
@@ -522,11 +651,13 @@ export function App() {
           }
         />
       )}
+      {warning && <QueueWarningNote warning={warning} onClose={() => setWarned(null)} />}
       {moving && library && <MoveCard library={library} thing={moving} onPick={(place) => void move(moving, place.project.id, place.group)} onClose={() => setMoving(null)} />}
       {route.doc && <Reader path={route.doc} title={docTitle(route.doc)} hrefFor={docHref} onOpen={openDoc} onClose={closeDoc} changes={changes} onWritten={reload} />}
       {creating && <NewProjectCard onCreate={create} onClose={() => setCreating(false)} />}
       {searching && <SearchCard library={library} onPick={pick} onClose={() => setSearching(false)} />}
     </div>
+    </SuppliesContext.Provider>
     </QueueContext.Provider>
   );
 }

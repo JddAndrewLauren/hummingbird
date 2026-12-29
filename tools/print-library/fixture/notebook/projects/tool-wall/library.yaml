@@ -1,0 +1,5 @@
+# Waits on one supply and nothing else (#954), so it is ready to print once
+# the PETG has arrived and is dried.
+version: 1
+needs:
+  - { id: n4pe05, kind: supply, supply: s4pe01 }

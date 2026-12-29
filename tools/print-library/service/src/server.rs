@@ -1,7 +1,7 @@
 //! The loopback server: the scan route, the file route, the doc route, the
 //! change stream and the built page (#926, #927, #928, #935), the group
-//! writes (#929), the write-up writes (#931), the commit (#934) and the
-//! download inbox.
+//! writes (#929), the needs (#953), the write-up writes (#931), the commit
+//! (#934) and the download inbox.
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -13,7 +13,7 @@
 //!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
 //! It writes each project's `library.yaml` (#929, #930, #932), the notebook's
-//! `queue.yaml` (#933) and markdown in the main clone (#931): a write-up's
+//! `queue.yaml` (#933) and `supplies.yaml` (#954), and markdown in the main clone (#931): a write-up's
 //! fields, a write-up's or a note's whole text, and a new project's
 //! write-up. Keeping a download (`crate::inbox`) also writes one model file
 //! to the synced folder and its README to the main clone. Every write obeys the safe-write rule (`crate::groups`,
@@ -39,7 +39,8 @@
 //!   [`document`].
 //! - The group writes (#929), each a JSON body naming the `revision` of the
 //!   project's `library.yaml` it was based on (`tree.revision` in the scan),
-//!   each answering `{"project": <the project, scanned afresh>}` plus the
+//!   each answering `{"project": <the project, scanned afresh>, "revision":
+//!   <the one the write itself left>}` plus the
 //!   new `id` when one was made. The rules are `crate::groups`'s:
 //!   - `POST /api/projects/<id>/groups` `{revision, name, kind, parent?, note?}`;
 //!   - `PATCH /api/projects/<id>/groups/<group>` `{revision, name?, note?,
@@ -48,7 +49,24 @@
 //!   - `PATCH /api/projects/<id>/flags` `{revision, group? | model?,
 //!     starred?, archived?}` (#932): stars or archives the project itself,
 //!     or the group or model (a stem) named; 404 for a model with no file in
-//!     the project.
+//!     the project;
+//!   - `POST /api/projects/<id>/needs` `{revision, group? | model?, text}`
+//!     (#953): adds a free-form need to the project itself, or to the group
+//!     or model named. With `supply` in place of `text` (#954) the need
+//!     waits on a supply: `{id}` names one in `supplies.yaml`, and
+//!     `{name, needs_drying?, revision}` makes one, `revision` being
+//!     `supplies.yaml`'s; that writes both files or neither, and the answer
+//!     gains `supplies` (read afresh) and `supplies_revision` (the one the
+//!     write left); `PATCH /api/projects/<id>/needs/<need>` `{revision,
+//!     group? | model?, text?, done?}` changes one and `DELETE` of the same
+//!     path `{revision, group? | model?}` removes it. 404 for a need that is
+//!     not there, 422 for an empty text, a kind this version does not know,
+//!     or a change to a need for a supply, which can only be removed. With
+//!     `test` (a printable model's stem, `text` then optional) the need is a
+//!     test print (#955): `done: true` says it passed, and `POST
+//!     /api/projects/<id>/needs/<need>/fail` `{revision, queue, group? |
+//!     model?}` that it failed, `queue` being `queue.yaml`'s revision; that
+//!     answer gains `queue`, read afresh.
 //!
 //!   409 when the file changed on disk since that revision, or cannot be
 //!   read (nothing is written either way: the page reloads); 404 for a
@@ -64,6 +82,12 @@
 //!   project written, scanned afresh, and each moved group's id (a new one
 //!   where the destination already used it). The statuses are the group
 //!   writes'.
+//! - `PATCH /api/supplies/<id>` (#954) `{revision, name?, state?,
+//!   needs_drying?, dried?}`: changes one supply by `crate::supplies`'s
+//!   rules, answering `{"supplies": <read afresh>, "revision": <the one the
+//!   write itself left>}`. The scan carries the supplies, so there is no
+//!   `GET`. Statuses as for the group writes, 404 being a supply that is not
+//!   there.
 //! - The queue (#933): `GET /api/queue` answers `crate::queue::Queue`; each
 //!   write is a JSON body naming the queue's `revision`, answering
 //!   `{"queue": <the queue, read afresh>}`. Each row carries its print time
@@ -143,7 +167,7 @@ use crate::edit::{self, Field};
 use crate::files::{self, WriteError};
 use crate::inbox::{self, InboxError};
 use crate::new_project::{self, NewError};
-use crate::{groups, moves, print_time, queue, scan};
+use crate::{groups, moves, needs, print_time, queue, scan, supplies};
 use crate::watch::{self, Hub};
 
 /// The change stream's content type: an answer with it is a stream to hold
@@ -292,6 +316,9 @@ fn touched(method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
     if path == "/api/queue" || path.starts_with("/api/queue/") {
         return vec![(queue::FILE.to_string(), "Changed the print queue".to_string())];
     }
+    if path.starts_with("/api/supplies/") {
+        return vec![(supplies::FILE.to_string(), "Changed the supplies".to_string())];
+    }
     if path == "/api/move" {
         // A move writes the `library.yaml` it leaves and the one it reaches (#930).
         let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
@@ -305,9 +332,20 @@ fn touched(method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
     let what = match parts.next() {
         Some("groups" | "wanted") => format!("Arranged the groups of {id}"),
         Some("flags") => format!("Starred or archived in {id}"),
+        Some("needs") => format!("Changed the needs of {id}"),
         _ => return Vec::new(),
     };
-    vec![(tree(&id), what)]
+    let mut files = vec![(tree(&id), what)];
+    // A new supply is written with the need naming it (#954).
+    let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    if method == "POST" && !v["supply"]["name"].is_null() {
+        files.push((supplies::FILE.to_string(), "Changed the supplies".to_string()));
+    }
+    // Failing a test print can name its print in the queue (#955).
+    if path.ends_with("/fail") {
+        files.push((queue::FILE.to_string(), "Changed the print queue".to_string()));
+    }
+    files
 }
 
 /// `GET` and `POST /api/commit` (#934).
@@ -416,6 +454,12 @@ fn route(site: &Site, method: &str, path: &str, body: &[u8]) -> Reply {
     }
     if let Some(rest) = path.strip_prefix("/api/queue").filter(|r| r.is_empty() || r.starts_with('/')) {
         return queue_route(site, method, rest, body);
+    }
+    if let Some(id) = path.strip_prefix("/api/supplies/") {
+        if method != "PATCH" {
+            return Reply::text(405, "method not allowed");
+        }
+        return patch_supply(&site.main_clone, id, body);
     }
     if let Some(rest) = path.strip_prefix("/api/projects/") {
         return group_write(site, method, rest, body);
@@ -582,15 +626,26 @@ struct Based<T> {
     change: T,
 }
 
-/// A flag write's body after its revision: what it names, and the flags.
+/// A flag or need write's body after its revision: what it names (the
+/// project itself when neither), and the change.
 #[derive(serde::Deserialize)]
-struct FlagWrite {
+struct Targeted<T> {
     #[serde(default)]
     group: Option<String>,
     #[serde(default)]
     model: Option<String>,
     #[serde(flatten)]
-    flags: groups::Flags,
+    change: T,
+}
+
+/// A need's removal names nothing more than where it is.
+#[derive(serde::Deserialize)]
+struct NoChange {}
+
+/// Failing a test print names the queue its prints were read from.
+#[derive(serde::Deserialize)]
+struct Failing {
+    queue: String,
 }
 
 /// The group writes, `rest` being the path after `/api/projects/`.
@@ -601,7 +656,11 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         ("PATCH", [_, "groups", _]) => "patch",
         ("POST", [_, "wanted"]) => "wanted",
         ("PATCH", [_, "flags"]) => "flags",
-        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"] | [_, "flags"]) => return Reply::text(405, "method not allowed"),
+        ("POST", [_, "needs"]) => "need",
+        ("PATCH", [_, "needs", _]) => "need patch",
+        ("DELETE", [_, "needs", _]) => "need removal",
+        ("POST", [_, "needs", _, "fail"]) => "need failure",
+        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"] | [_, "flags"] | [_, "needs"] | [_, "needs", _] | [_, "needs", _, "fail"]) => return Reply::text(405, "method not allowed"),
         _ => return Reply::text(404, "no such route"),
     };
     let Some(id) = percent_decode(parts[0]).filter(|id| scan::is_project_id(id)) else {
@@ -617,54 +676,126 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
     fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<Based<T>, Reply> {
         serde_json::from_slice(body).map_err(|e| Reply::text(422, &format!("the request body is wrong: {e}")))
     }
-    let made = match route {
-        "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(Some)),
-        "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(Some)),
-        "flags" => match parse::<FlagWrite>(body) {
-            Err(reply) => Err(reply),
-            Ok(b) => {
-                let target = match (b.change.group, b.change.model) {
-                    (Some(_), Some(_)) => return Reply::text(422, "the request body is wrong: name a group or a model, not both"),
-                    (Some(g), None) => groups::Target::Group(g),
-                    (None, Some(m)) => groups::Target::Model(m),
-                    (None, None) => groups::Target::Project,
-                };
-                let stems = match scan::project(&site.main_clone, &site.models, &id) {
-                    Ok(Some(p)) => p.models.into_iter().map(|m| m.path).collect(),
-                    Ok(None) => return Reply::text(404, "no such project"),
-                    Err(e) => return Reply::text(500, &format!("scan failed: {e}")),
-                };
-                Ok(groups::set_flags(&dir, &b.revision, &target, b.change.flags, &stems).map(|()| None))
+    /// The body of a write that names the project itself, a group or a model.
+    fn targeted<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<(String, groups::Target, T), Reply> {
+        let b = parse::<Targeted<T>>(body)?;
+        let target = match (b.change.group, b.change.model) {
+            (Some(_), Some(_)) => return Err(Reply::text(422, "the request body is wrong: name a group or a model, not both")),
+            (Some(g), None) => groups::Target::Group(g),
+            (None, Some(m)) => groups::Target::Model(m),
+            (None, None) => groups::Target::Project,
+        };
+        Ok((b.revision, target, b.change.change))
+    }
+    // The project's models that have files: the ones a flag or a need can name.
+    let stems = || match scan::project(&site.main_clone, &site.models, &id) {
+        Ok(Some(p)) => Ok(p.models.into_iter().map(|m| m.path).collect()),
+        Ok(None) => Err(Reply::text(404, "no such project")),
+        Err(e) => Err(Reply::text(500, &format!("scan failed: {e}"))),
+    };
+    // What a write made (a new thing's id, if any) and the revision it left.
+    let made = |w: groups::Wrote<String>| (Some(w.made), w.revision);
+    let plain = |w: groups::Wrote<()>| (None, w.revision);
+    // The revision a write that made a supply left `supplies.yaml` at (#954).
+    let mut supplies_left = None;
+    let wrote = match route {
+        "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(made)),
+        "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(made)),
+        "flags" => targeted::<groups::Flags>(body).and_then(|(rev, target, flags)| {
+            let stems = stems()?;
+            Ok(groups::set_flags(&dir, &rev, &target, flags, &stems).map(plain))
+        }),
+        "need" => targeted::<needs::NewNeed>(body).and_then(|(rev, target, new)| {
+            let stems = stems()?;
+            Ok(needs::add(&site.main_clone, &site.models, &dir, &rev, &target, &new, &stems).map(|added| {
+                supplies_left = added.supplies;
+                made(added.need)
+            }))
+        }),
+        "need patch" | "need removal" | "need failure" => {
+            let Some(need) = percent_decode(parts[2]) else { return Reply::text(404, "no such need") };
+            if route == "need patch" {
+                targeted::<needs::NeedPatch>(body).and_then(|(rev, target, patch)| {
+                    let stems = stems()?;
+                    Ok(needs::update(&dir, &rev, &target, &need, patch, &stems).map(plain))
+                })
+            } else if route == "need failure" {
+                targeted::<Failing>(body).and_then(|(rev, target, f)| {
+                    let stems = stems()?;
+                    Ok(needs::fail(&site.main_clone, &dir, &rev, &target, &need, &f.queue, &stems).map(plain))
+                })
+            } else {
+                targeted::<NoChange>(body).and_then(|(rev, target, _)| {
+                    let stems = stems()?;
+                    Ok(needs::remove(&dir, &rev, &target, &need, &stems).map(plain))
+                })
             }
-        },
+        }
         _ => {
             let Some(group) = percent_decode(parts[2]) else { return Reply::text(404, "no such group") };
-            parse::<groups::GroupPatch>(body).map(|b| groups::update_group(&dir, &b.revision, &group, b.change).map(|()| None))
+            parse::<groups::GroupPatch>(body).map(|b| groups::update_group(&dir, &b.revision, &group, b.change).map(plain))
         }
     };
-    let made = match made {
+    let (id_made, revision) = match wrote {
         Err(reply) => return reply,
-        Ok(Ok(made)) => made,
+        Ok(Ok(done)) => done,
         Ok(Err(e)) => {
-            let status = match e {
-                groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
-                groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) => 404,
-                groups::WriteError::Invalid(_) => 422,
-                groups::WriteError::Io(_) => 500,
-            };
-            return Reply::text(status, &e.to_string());
+            return Reply::text(write_status(&e), &e.to_string());
         }
     };
+    // The project is read again, and someone may have saved the file since:
+    // `revision` is what this write left, `project.tree.revision` what is there.
     match scan::project(&site.main_clone, &site.models, &id) {
         Ok(Some(project)) => {
-            let mut json = serde_json::json!({ "project": project });
-            if let Some(made) = made {
+            let mut json = serde_json::json!({ "project": project, "revision": revision });
+            if let Some(made) = id_made {
                 json["id"] = made.into();
             }
-            Reply { status: if matches!(route, "patch" | "flags") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
+            if let Some(left) = supplies_left {
+                json["supplies"] = json!(supplies::read(&site.main_clone));
+                json["supplies_revision"] = left.into();
+            }
+            if route == "need failure" {
+                match timed_queue(site) {
+                    Ok(q) => json["queue"] = json!(q),
+                    Err(e) => return Reply::text(500, &format!("reading {}: {e}", queue::FILE)),
+                }
+            }
+            Reply { status: if matches!(route, "patch" | "flags" | "need patch" | "need removal" | "need failure") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
         }
         Ok(None) => Reply::text(404, "no such project"),
         Err(e) => Reply::text(500, &format!("scan failed: {e}")),
+    }
+}
+
+/// Changes one supply (#954).
+fn patch_supply(main_clone: &Path, encoded_id: &str, body: &[u8]) -> Reply {
+    let Some(id) = percent_decode(encoded_id) else { return Reply::text(404, "no such supply") };
+    let patch: Based<supplies::SupplyPatch> = match body_of(body) {
+        Ok(p) => p,
+        Err(reply) => return reply,
+    };
+    match supplies::update(main_clone, &patch.revision, &id, patch.change) {
+        Ok(done) => Reply::json(200, json!({ "supplies": supplies::read(main_clone), "revision": done.revision })),
+        Err(e) => Reply::text(supply_status(&e), &e.to_string()),
+    }
+}
+
+fn supply_status(e: &supplies::WriteError) -> u16 {
+    match e {
+        supplies::WriteError::Stale | supplies::WriteError::Broken(_) => 409,
+        supplies::WriteError::NoSupply(_) => 404,
+        supplies::WriteError::Invalid(_) => 422,
+        supplies::WriteError::Io(_) => 500,
+    }
+}
+
+fn queue_status(e: &queue::WriteError) -> u16 {
+    match e {
+        queue::WriteError::Stale | queue::WriteError::Broken(_) => 409,
+        queue::WriteError::NoRow(_) => 404,
+        queue::WriteError::Invalid(_) => 422,
+        queue::WriteError::Io(_) => 500,
     }
 }
 
@@ -682,7 +813,7 @@ fn move_write(site: &Site, body: &[u8]) -> Reply {
         Err(moves::MoveError::NoProject(id)) => return Reply::text(404, &format!("no project `{id}` in the notebook")),
         Err(moves::MoveError::Write(e)) => return Reply::text(write_status(&e), &e.to_string()),
         // Half written and not undone: never an ordinary failure (#930 review).
-        Err(e @ moves::MoveError::Torn { .. }) => return Reply::text(500, &format!("not saved, and not undone: {e}")),
+        Err(e @ moves::MoveError::Torn(_)) => return Reply::text(500, &format!("not saved, and not undone: {e}")),
     };
     let mut projects = Vec::new();
     for id in &moved.projects {
@@ -700,10 +831,19 @@ fn move_write(site: &Site, body: &[u8]) -> Reply {
 fn write_status(e: &groups::WriteError) -> u16 {
     match e {
         groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
-        groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) => 404,
+        groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) | groups::WriteError::NoNeed(_) => 404,
         groups::WriteError::Invalid(_) => 422,
-        groups::WriteError::Io(_) => 500,
+        groups::WriteError::Supplies(e) => supply_status(e),
+        groups::WriteError::Queue(e) => queue_status(e),
+        groups::WriteError::Io(_) | groups::WriteError::Torn(_) => 500,
     }
+}
+
+/// The queue as every route answers it: read afresh, each row with its time.
+fn timed_queue(site: &Site) -> io::Result<queue::Queue> {
+    let mut q = queue::read(&site.main_clone, &site.models)?;
+    print_time::fill(&mut q, &site.models, &print_time::cache_path(&site.ledger));
+    Ok(q)
 }
 
 /// The queue's routes (#933), `rest` being the path after `/api/queue`.
@@ -727,13 +867,8 @@ fn queue_route(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         serde_json::from_slice(body).map_err(|e| Reply::text(422, &format!("the request body is wrong: {e}")))
     }
     let (main, models) = (&site.main_clone, &site.models);
-    let timed = || {
-        let mut q = queue::read(main, models)?;
-        print_time::fill(&mut q, models, &print_time::cache_path(&site.ledger));
-        Ok::<_, io::Error>(q)
-    };
     if matches!((method, rest), ("GET" | "HEAD", "")) {
-        return match timed() {
+        return match timed_queue(site) {
             Ok(q) => Reply { status: 200, content_type: "application/json", body: serde_json::to_vec(&q).expect("the queue always serializes") },
             Err(e) => Reply::text(500, &format!("reading {}: {e}", queue::FILE)),
         };
@@ -759,17 +894,9 @@ fn queue_route(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
     let status = match done {
         Err(reply) => return reply,
         Ok((status, Ok(()))) => status,
-        Ok((_, Err(e))) => {
-            let status = match e {
-                queue::WriteError::Stale | queue::WriteError::Broken(_) => 409,
-                queue::WriteError::NoRow(_) => 404,
-                queue::WriteError::Invalid(_) => 422,
-                queue::WriteError::Io(_) => 500,
-            };
-            return Reply::text(status, &e.to_string());
-        }
+        Ok((_, Err(e))) => return Reply::text(queue_status(&e), &e.to_string()),
     };
-    match timed() {
+    match timed_queue(site) {
         Ok(q) => Reply { status, content_type: "application/json", body: serde_json::json!({ "queue": q }).to_string().into_bytes() },
         Err(e) => Reply::text(500, &format!("reading {}: {e}", queue::FILE)),
     }

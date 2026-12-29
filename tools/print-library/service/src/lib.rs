@@ -6,8 +6,8 @@
 //! serve runs ([`autogather`]); serve ([`server`]) answers the
 //! page on loopback with the scan ([`scan`]) of every project, writes
 //! each project's `library.yaml` through [`groups`] (#929) and [`moves`]
-//! (#930, which can write two at once, both or neither), the print queue
-//! through [`queue`] (#933), and tells open pages when the notebook
+//! (#930, which can write two at once, both or neither) and its needs through
+//! [`needs`] (#953), the supplies they share through [`supplies`] (#954), the print queue through [`queue`] (#933), and tells open pages when the notebook
 //! changes ([`watch`], #935). [`fixture`]
 //! builds the invented library the tests and the demo rig run on. Since
 //! #931 the page also writes markdown: [`edit`] changes one field of a
@@ -29,10 +29,12 @@ pub mod groups;
 pub mod inbox;
 pub mod models;
 pub mod moves;
+pub mod needs;
 pub mod new_project;
 pub mod print_time;
 pub mod queue;
 pub mod scan;
 pub mod server;
+pub mod supplies;
 pub mod watch;
 pub mod writeup;

@@ -237,7 +237,7 @@ mod tests {
         for name in [".README.md.swp", "x.swo", "4913", "notes.md~", ".#README.md", "#README.md#", ".DS_Store", ".box.stl.gather-12.tmp"] {
             assert!(is_temp_name(name), "{name}");
         }
-        for name in ["README.md", "library.yaml", "queue.yaml", "box.stl", "#", "tmp", "swp.md"] {
+        for name in ["README.md", "library.yaml", "queue.yaml", "supplies.yaml", "box.stl", "#", "tmp", "swp.md"] {
             assert!(!is_temp_name(name), "{name}");
         }
     }

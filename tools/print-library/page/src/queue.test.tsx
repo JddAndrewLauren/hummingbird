@@ -1,16 +1,18 @@
 // The print queue on the page (#933): what is printable, what "Queue all"
 // adds, the panel's grouping and order, the header's count, and the
 // buttons on the cards. Server-rendered, so no DOM and no service.
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { GroupCard } from "./GroupCard";
 import { Header } from "./Header";
-import type { Group, Library, Model, Project } from "./library";
+import type { Group, Library, Model, Need, Project } from "./library";
 import { ModelCard } from "./ModelCard";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectPage } from "./ProjectPage";
 import { QueuePanel } from "./QueuePanel";
 import { isPrintable, leftToPrint, nextState, panelGroups, QueueContext, queueAll, rowFor, type Queue, type QueueApi, type Row } from "./queue";
+import { joinTests } from "./test-prints";
 import { buildTree, nodeFor } from "./tree";
 
 const dir = "projects/herb-planter/designs";
@@ -157,10 +159,10 @@ describe("the queue's reading", () => {
   });
 });
 
-const panel = (folded: string[] = [], q: Queue = queue) =>
+const panel = (folded: string[] = [], q: Queue = queue, lib: Library = library) =>
   renderToStaticMarkup(
     <QueuePanel
-      library={library}
+      library={lib}
       queue={q}
       trees={trees}
       folded={new Set(folded)}
@@ -168,6 +170,7 @@ const panel = (folded: string[] = [], q: Queue = queue) =>
       onChange={async () => {}}
       onRemove={async () => {}}
       onClear={() => {}}
+      onVerdict={async () => {}}
       projectHref={(p, group) => `?project=${p.id}${group ? `&group=${group}` : ""}`}
       onProject={() => {}}
       onModel={() => {}}
@@ -206,6 +209,24 @@ describe("the panel", () => {
     // The printed row's 10 hours are done; 1 + 2 + 3 prints have no time.
     expect(html).toMatch(/data-time-left="true">~3h of printing · 6 not timed</);
     expect(panel()).not.toContain("data-time");
+  });
+
+  it("draws a row's time, what holds it and its verdict together, each with its place in the grid", () => {
+    const pot = herb.models.find((m) => m.name === "pot-plain")!;
+    const test: Need = { id: "t1", kind: "test", text: "Fits", done: false, model: pot.path };
+    const waiting = { ...herb, tree: { ...herb.tree, needs: [test, { id: "o1", kind: "other", text: "Measure", done: false }] } };
+    const printed: Row = { ...row(pot.path, 1, "printed"), print: "p1", time: { state: "ready", seconds: 3_600, basis: "settings" } };
+    const html = panel([], { ...queue, rows: [printed] }, joinTests({ ...library, projects: [waiting] }));
+    expect(html).toMatch(/data-time="ready"[^>]*>1h</);
+    expect(html).toContain("Not ready — Measure");
+    expect(html).toContain('data-queue-ask="t1"');
+
+    const css = readFileSync("src/app.css", "utf8");
+    // The last template wins, so it needs every area a part of a row names.
+    const template = [...css.matchAll(/^\.q-row \{[^}]*grid-template-areas:([^;]*);/gm)].at(-1)![1];
+    const areas = [...css.matchAll(/^\.q-(?:row [^{]*|thumb )\{ grid-area: (\w+)/gm)].map((m) => m[1]);
+    expect(areas).toEqual(expect.arrayContaining(["t", "n", "s", "q", "tm", "st", "x", "h"]));
+    expect(areas.filter((area) => !template.match(/\w+/g)!.includes(area))).toEqual([]);
   });
 
   it("keeps a folded project group folded: its header stays, its rows go", () => {
