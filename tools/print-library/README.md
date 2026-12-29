@@ -61,6 +61,15 @@ glossary and is not this tool's.
   file yet.
 - **Printable**: a model with a mesh or a sliced print among its files
   (STL, 3MF, OBJ, PLY, AMF, G-code); a CAD file alone is not.
+- **Need**: something that must be met before the real print, written on a
+  project, a group or a model. It is **met** once ticked, else **unmet**.
+  This version writes one kind, free-form text ("Needs measurements" is a
+  one-click text, not a kind).
+- **Held**: a model with an unmet need of its own, of a group above it or of
+  its project.
+- **Ready to print**: a project that is not archived, done or shelved, and
+  has a live printable model, not in a superseded iteration, that nothing
+  holds.
 - **Print queue**: the models waiting to be printed, each a **row** with a
   quantity and a state (queued, printing, printed), in the notebook's
   `queue.yaml`. The library's own; never a hummingbird item.
@@ -290,6 +299,21 @@ is sent with the revision drawn when the card opened, so one that changed
 while it was open is refused and the card redraws. The page **never
 pushes, pulls, stashes or changes branch** (`service/src/commit.rs`).
 
+Since #953 a project's top level, a group's page and a model's viewer each
+carry a **Needs** list, edited in place: type a need and Enter (or click
+"Needs measurements"), click its text to reword it, tick it when it is met,
+or remove it. A met need stays, ticked, until it is removed. A group and a
+model also list the unmet needs they inherit, each naming where it is set.
+Cards show unmet needs, the first two by text and then how many more: a
+project's card everything live inside it (superseded iterations left out),
+a group's card its own and everything live below it, a model's card its own
+only. Needs on archived things, or inside them, are not counted. The front
+page's **Ready to print** chip keeps only the projects that are ready
+(`?ready=1` in the URL); a project whose `library.yaml` cannot be read is
+never called ready. Queuing something held adds it and shows a warning
+naming what is unmet, and its queue row says it is not ready; nothing is
+refused. One file decides all of it (`page/src/needs.ts`).
+
 Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen
 (`page/src/preview.ts`).
@@ -381,13 +405,23 @@ The routes:
 - `POST /api/projects/<id>/groups`, `PATCH /api/projects/<id>/groups/<group>`
   and `POST /api/projects/<id>/wanted` (#929): create a group, change one,
   add a wanted model. Each JSON body names the `revision` of the project's
-  `library.yaml` the page read; each answers the project scanned afresh.
+  `library.yaml` the page read; each answers the project scanned afresh,
+  and the `revision` the write itself left (someone may have saved the file
+  between the two).
   409 when the file changed on disk since (nothing is written; the page
   reloads), 422 for a request that is wrong.
 - `PATCH /api/projects/<id>/flags` (#932): `{revision, group? | model?,
   starred?, archived?}` stars or archives the project itself, or the group
   or model (a stem with a file in the project) named, with the same
   answers; 404 for a group or model that is not there.
+- `POST /api/projects/<id>/needs` (#953): `{revision, group? | model?,
+  text}` adds a need to the project itself, or to the group or model (a stem
+  with a file in the project) named, and answers its `id`; `PATCH
+  /api/projects/<id>/needs/<need>` `{revision, group? | model?, text?,
+  done?}` changes one, and `DELETE` of that path `{revision, group? |
+  model?}` removes it. The answers are the group writes'; 404 for a need
+  that is not there, 422 for an empty text or a need of a kind this version
+  does not know (`service/src/needs.rs`).
 - `POST /api/move` (#930): `{from: {project, revision}, group | model |
   wanted, to: {project, revision, group}}` moves a group (with everything
   below it), a model or a wanted model to a group, or to a project's top
@@ -479,6 +513,11 @@ writes it. Version 1:
 version: 1                # required; another version is not read
 starred: false            # the project's own flags (#932)
 archived: false
+needs:                    # what it is waiting for (#953); left out when there are none
+  - id: n4k7q2x           # unique among the needs beside it
+    kind: other           # free-form; any other kind is kept, shown, never changed
+    text: Needs measurements
+    done: false           # true once met
 groups:                   # array order is display order
   - id: g4k7q2x           # generated, stable, never changed: a rename keeps it
     name: Box
@@ -489,6 +528,7 @@ groups:                   # array order is display order
     status: null          # part only, optional: idea, researching, designing, printing, done, shelved
     starred: false
     archived: false
+    needs: []             # as the project's
 models:                   # only models placed somewhere; an unlisted model sits at the top level
   - path: projects/example/models/box-85mm   # repo-relative stem, no extension
     group: g4k7q2x
@@ -496,6 +536,7 @@ models:                   # only models placed somewhere; an unlisted model sits
     note: null
     starred: false
     archived: false
+    needs: []             # as the project's
 wanted:                   # models with no file yet
   - id: w9m2c4d
     name: Lid
@@ -522,10 +563,17 @@ wanted:                   # models with no file yet
   from the page.
 - **Star and archive** (#932). The project, each group and each model entry
   carry `starred` and `archived`. Flagging a model with no entry writes one
-  at the top level; an entry left carrying nothing is dropped. Counts are of
+  at the top level; an entry left carrying nothing is dropped,
+  unless it is what places the model in this project (one moved in from
+  elsewhere). Counts are of
   live things: an archived model, or one inside an archived group, is not
   counted, though an archived group still counts what it holds. The scan
   returns archived things, marked.
+- **Needs** (#953) sit on the project, a group or a model entry, and move
+  with the group or model that carries them, to another project too. An
+  entry carrying only needs is kept. A wanted model carries none, and the
+  needs of an entry whose file is gone are kept but not shown. A null
+  reads as absent, and a need a write did not touch goes back as it was.
 - **Models are never moved on disk.** A group is a view over the files.
 
 ## Install: start it at login
@@ -593,7 +641,8 @@ dated from `fixture/history.toml`, a synced model folder, a config naming
 them) and serves it. It never reads the real notebook. The fixture is made
 up: one large project with designs, parts, variations and iterations (and
 one model with no STL), its `library.yaml` nesting them with an empty part,
-a wanted model and an entry whose file is gone; a few flat ones; one
+a wanted model and an entry whose file is gone, and needs on the project, a
+group and a model (one of them met); a few flat ones; one
 write-up with no front matter, one whose front matter is never closed; two
 loose model folders; a few notes under `kb/` and `resources/` (one with
 an image), linked to and from the herb planter's write-up; a `queue.yaml`

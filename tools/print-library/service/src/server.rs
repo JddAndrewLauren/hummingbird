@@ -1,6 +1,6 @@
 //! The loopback server: the scan route, the file route, the doc route, the
 //! change stream and the built page (#926, #927, #928, #935), the group
-//! writes (#929), the write-up writes (#931) and the commit (#934).
+//! writes (#929), the needs (#953), the write-up writes (#931) and the commit (#934).
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -37,7 +37,8 @@
 //!   [`document`].
 //! - The group writes (#929), each a JSON body naming the `revision` of the
 //!   project's `library.yaml` it was based on (`tree.revision` in the scan),
-//!   each answering `{"project": <the project, scanned afresh>}` plus the
+//!   each answering `{"project": <the project, scanned afresh>, "revision":
+//!   <the one the write itself left>}` plus the
 //!   new `id` when one was made. The rules are `crate::groups`'s:
 //!   - `POST /api/projects/<id>/groups` `{revision, name, kind, parent?, note?}`;
 //!   - `PATCH /api/projects/<id>/groups/<group>` `{revision, name?, note?,
@@ -46,7 +47,13 @@
 //!   - `PATCH /api/projects/<id>/flags` `{revision, group? | model?,
 //!     starred?, archived?}` (#932): stars or archives the project itself,
 //!     or the group or model (a stem) named; 404 for a model with no file in
-//!     the project.
+//!     the project;
+//!   - `POST /api/projects/<id>/needs` `{revision, group? | model?, text}`
+//!     (#953): adds a free-form need to the project itself, or to the group
+//!     or model named; `PATCH /api/projects/<id>/needs/<need>` `{revision,
+//!     group? | model?, text?, done?}` changes one and `DELETE` of the same
+//!     path `{revision, group? | model?}` removes it. 404 for a need that is
+//!     not there, 422 for an empty text or a kind this version does not know.
 //!
 //!   409 when the file changed on disk since that revision, or cannot be
 //!   read (nothing is written either way: the page reloads); 404 for a
@@ -127,7 +134,7 @@ use serde_json::json;
 use crate::edit::{self, Field};
 use crate::files::{self, WriteError};
 use crate::new_project::{self, NewError};
-use crate::{groups, moves, queue, scan};
+use crate::{groups, moves, needs, queue, scan};
 use crate::watch::{self, Hub};
 
 /// The change stream's content type: an answer with it is a stream to hold
@@ -277,6 +284,7 @@ fn touched(method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
     let what = match parts.next() {
         Some("groups" | "wanted") => format!("Arranged the groups of {id}"),
         Some("flags") => format!("Starred or archived in {id}"),
+        Some("needs") => format!("Changed the needs of {id}"),
         _ => return Vec::new(),
     };
     vec![(tree(&id), what)]
@@ -542,16 +550,27 @@ struct Based<T> {
     change: T,
 }
 
-/// A flag write's body after its revision: what it names, and the flags.
+/// A flag or need write's body after its revision: what it names (the
+/// project itself when neither), and the change.
 #[derive(serde::Deserialize)]
-struct FlagWrite {
+struct Targeted<T> {
     #[serde(default)]
     group: Option<String>,
     #[serde(default)]
     model: Option<String>,
     #[serde(flatten)]
-    flags: groups::Flags,
+    change: T,
 }
+
+/// A new need's text (#953).
+#[derive(serde::Deserialize)]
+struct NewNeed {
+    text: String,
+}
+
+/// A need's removal names nothing more than where it is.
+#[derive(serde::Deserialize)]
+struct NoChange {}
 
 /// The group writes, `rest` being the path after `/api/projects/`.
 fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
@@ -561,7 +580,10 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         ("PATCH", [_, "groups", _]) => "patch",
         ("POST", [_, "wanted"]) => "wanted",
         ("PATCH", [_, "flags"]) => "flags",
-        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"] | [_, "flags"]) => return Reply::text(405, "method not allowed"),
+        ("POST", [_, "needs"]) => "need",
+        ("PATCH", [_, "needs", _]) => "need patch",
+        ("DELETE", [_, "needs", _]) => "need removal",
+        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"] | [_, "flags"] | [_, "needs"] | [_, "needs", _]) => return Reply::text(405, "method not allowed"),
         _ => return Reply::text(404, "no such route"),
     };
     let Some(id) = percent_decode(parts[0]).filter(|id| scan::is_project_id(id)) else {
@@ -577,51 +599,72 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
     fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<Based<T>, Reply> {
         serde_json::from_slice(body).map_err(|e| Reply::text(422, &format!("the request body is wrong: {e}")))
     }
-    let made = match route {
-        "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(Some)),
-        "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(Some)),
-        "flags" => match parse::<FlagWrite>(body) {
-            Err(reply) => Err(reply),
-            Ok(b) => {
-                let target = match (b.change.group, b.change.model) {
-                    (Some(_), Some(_)) => return Reply::text(422, "the request body is wrong: name a group or a model, not both"),
-                    (Some(g), None) => groups::Target::Group(g),
-                    (None, Some(m)) => groups::Target::Model(m),
-                    (None, None) => groups::Target::Project,
-                };
-                let stems = match scan::project(&site.main_clone, &site.models, &id) {
-                    Ok(Some(p)) => p.models.into_iter().map(|m| m.path).collect(),
-                    Ok(None) => return Reply::text(404, "no such project"),
-                    Err(e) => return Reply::text(500, &format!("scan failed: {e}")),
-                };
-                Ok(groups::set_flags(&dir, &b.revision, &target, b.change.flags, &stems).map(|()| None))
+    /// The body of a write that names the project itself, a group or a model.
+    fn targeted<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<(String, groups::Target, T), Reply> {
+        let b = parse::<Targeted<T>>(body)?;
+        let target = match (b.change.group, b.change.model) {
+            (Some(_), Some(_)) => return Err(Reply::text(422, "the request body is wrong: name a group or a model, not both")),
+            (Some(g), None) => groups::Target::Group(g),
+            (None, Some(m)) => groups::Target::Model(m),
+            (None, None) => groups::Target::Project,
+        };
+        Ok((b.revision, target, b.change.change))
+    }
+    // The project's models that have files: the ones a flag or a need can name.
+    let stems = || match scan::project(&site.main_clone, &site.models, &id) {
+        Ok(Some(p)) => Ok(p.models.into_iter().map(|m| m.path).collect()),
+        Ok(None) => Err(Reply::text(404, "no such project")),
+        Err(e) => Err(Reply::text(500, &format!("scan failed: {e}"))),
+    };
+    // What a write made (a new thing's id, if any) and the revision it left.
+    let made = |w: groups::Wrote<String>| (Some(w.made), w.revision);
+    let plain = |w: groups::Wrote<()>| (None, w.revision);
+    let wrote = match route {
+        "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(made)),
+        "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(made)),
+        "flags" => targeted::<groups::Flags>(body).and_then(|(rev, target, flags)| {
+            let stems = stems()?;
+            Ok(groups::set_flags(&dir, &rev, &target, flags, &stems).map(plain))
+        }),
+        "need" => targeted::<NewNeed>(body).and_then(|(rev, target, new)| {
+            let stems = stems()?;
+            Ok(needs::add(&dir, &rev, &target, &new.text, &stems).map(made))
+        }),
+        "need patch" | "need removal" => {
+            let Some(need) = percent_decode(parts[2]) else { return Reply::text(404, "no such need") };
+            if route == "need patch" {
+                targeted::<needs::NeedPatch>(body).and_then(|(rev, target, patch)| {
+                    let stems = stems()?;
+                    Ok(needs::update(&dir, &rev, &target, &need, patch, &stems).map(plain))
+                })
+            } else {
+                targeted::<NoChange>(body).and_then(|(rev, target, _)| {
+                    let stems = stems()?;
+                    Ok(needs::remove(&dir, &rev, &target, &need, &stems).map(plain))
+                })
             }
-        },
+        }
         _ => {
             let Some(group) = percent_decode(parts[2]) else { return Reply::text(404, "no such group") };
-            parse::<groups::GroupPatch>(body).map(|b| groups::update_group(&dir, &b.revision, &group, b.change).map(|()| None))
+            parse::<groups::GroupPatch>(body).map(|b| groups::update_group(&dir, &b.revision, &group, b.change).map(plain))
         }
     };
-    let made = match made {
+    let (id_made, revision) = match wrote {
         Err(reply) => return reply,
-        Ok(Ok(made)) => made,
+        Ok(Ok(done)) => done,
         Ok(Err(e)) => {
-            let status = match e {
-                groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
-                groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) => 404,
-                groups::WriteError::Invalid(_) => 422,
-                groups::WriteError::Io(_) => 500,
-            };
-            return Reply::text(status, &e.to_string());
+            return Reply::text(write_status(&e), &e.to_string());
         }
     };
+    // The project is read again, and someone may have saved the file since:
+    // `revision` is what this write left, `project.tree.revision` what is there.
     match scan::project(&site.main_clone, &site.models, &id) {
         Ok(Some(project)) => {
-            let mut json = serde_json::json!({ "project": project });
-            if let Some(made) = made {
+            let mut json = serde_json::json!({ "project": project, "revision": revision });
+            if let Some(made) = id_made {
                 json["id"] = made.into();
             }
-            Reply { status: if matches!(route, "patch" | "flags") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
+            Reply { status: if matches!(route, "patch" | "flags" | "need patch" | "need removal") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
         }
         Ok(None) => Reply::text(404, "no such project"),
         Err(e) => Reply::text(500, &format!("scan failed: {e}")),
@@ -660,7 +703,7 @@ fn move_write(site: &Site, body: &[u8]) -> Reply {
 fn write_status(e: &groups::WriteError) -> u16 {
     match e {
         groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
-        groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) => 404,
+        groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) | groups::WriteError::NoNeed(_) => 404,
         groups::WriteError::Invalid(_) => 422,
         groups::WriteError::Io(_) => 500,
     }

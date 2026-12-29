@@ -5,19 +5,22 @@
 // iteration is struck through. Clicking opens it. Since #932 a starred
 // group shows the star, an archived one is drawn dimmed, and `acts` (star,
 // archive and, since #930, Move) hangs on its corner. Since #930 it can
-// also be carried onto another place, and is a place to land.
+// also be carried onto another place, and is a place to land. Since #953 it
+// shows its own unmet needs and those of everything live below it (`held`).
 import type { ReactNode } from "react";
 import { StarMark, WithActs } from "./Acts";
 import { dragSource, dropTarget, type Drag } from "./drag";
 import { count } from "./format";
 import { KindIcon, StatePill } from "./kinds";
 import { StatusPill } from "./ProjectCard";
+import { CardNeeds } from "./NeedsList";
+import type { Held } from "./needs";
 import { InQueue } from "./QueueButton";
 import { Thumb } from "./Thumb";
 import type { Thing } from "./move";
 import { childCounts, modelsBelow, type Node } from "./tree";
 
-export function GroupCard({ node, href, onOpen, acts, drag, thing }: { node: Node; href: string; onOpen: (n: Node) => void; acts?: ReactNode; drag?: Drag; thing?: Thing }) {
+export function GroupCard({ node, href, onOpen, acts, drag, thing, held = [] }: { node: Node; href: string; onOpen: (n: Node) => void; acts?: ReactNode; drag?: Drag; thing?: Thing; held?: readonly Held[] }) {
   const g = node.group!;
   const drawn = modelsBelow(node).filter((m) => m.preview).slice(0, 4);
   const holds = [...childCounts(node), node.models ? count(node.models, "model") : "no models"];
@@ -56,6 +59,7 @@ export function GroupCard({ node, href, onOpen, acts, drag, thing }: { node: Nod
         </div>
         {g.note && <p className="clamp2">{g.note}</p>}
         <span className="hb-meta">{holds.join(" · ")}</span>
+        <CardNeeds held={held} />
         <InQueue models={modelsBelow(node).filter((m) => !m.archived)} />
       </div>
     </a>

@@ -413,3 +413,35 @@ textarea.ed-field.commit-message { margin: 0; min-height: 4.5em; box-shadow: non
 textarea.ed-field.commit-message:focus { box-shadow: var(--ring-focus); }
 .commit-card .notice { display: flex; align-items: center; gap: var(--space-3); margin: 0; }
 .commit-id { font: var(--weight-bold) 12px/1 var(--font-mono); color: var(--text-brand); }
+
+/* --- needs (#953): the list edited in place, a card's line, the queue's
+   warning. An unmet need reads in the warn colours, a met one is struck. --- */
+.needs { display: grid; gap: var(--space-3); max-width: 72ch; }
+.needs ul, .queue-warning ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.needs li, .queue-warning li { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; font: var(--type-body-sm); color: var(--text-primary); }
+.needs li > input { flex: none; width: 16px; height: 16px; margin: 6px 0 0; accent-color: var(--accent); }
+.needs li > .iconbtn { flex: none; }
+.needs li svg, .queue-warning li svg { flex: none; }
+.needs li > svg, .queue-warning li > svg { margin-top: 3px; color: var(--status-warn-fg); }
+.need-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.needs li > input ~ .need-text { font: var(--type-body); margin: 0; padding: 2px 6px; }
+.needs li.met .need-text { color: var(--text-muted); text-decoration: line-through; }
+input.ed-field.need-text { letter-spacing: normal; }
+.need-add { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.need-add .field { height: 36px; min-width: 200px; }
+.chip[disabled] { color: var(--text-muted); cursor: not-allowed; transform: none; }
+.needs-above { display: grid; gap: var(--space-2); padding-top: var(--space-4); }
+.card-needs { display: grid; gap: 4px; min-width: 0; font: var(--type-body-sm); color: var(--status-warn-fg); }
+.card-needs .line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.card-needs svg { flex: none; }
+.card-needs .line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-row { grid-template-areas: "t n n x" "t s s s" "t h h h" "t q . st"; }
+.q-row .held { grid-area: h; display: flex; align-items: center; gap: 6px; min-width: 0; font: var(--type-body-sm); color: var(--status-warn-fg); }
+.q-row .held svg { flex: none; }
+.q-row .held > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Over the viewer's scrim too: a model is queued from there. */
+.queue-warning { position: fixed; left: var(--gutter-page); bottom: var(--space-8); z-index: 55; width: min(420px, calc(100vw - 2 * var(--gutter-page)));
+  display: grid; gap: var(--space-4); max-height: 50vh; overflow-y: auto; padding: var(--space-6); border-color: var(--status-warn-fg); box-shadow: var(--shadow-3);
+  animation: sheet-in var(--dur-base) var(--ease-flit); }
+.queue-warning header { display: flex; align-items: flex-start; gap: var(--space-3); }
+.queue-warning h3 { flex: 1; min-width: 0; font: var(--type-h3); color: var(--text-primary); }

@@ -11,7 +11,7 @@
 // still reachable by id (`byId`) either way. Counts are of live things
 // only: an archived group still counts what it holds, its parent does not
 // count it.
-import type { Group, Missing, Model, Project, Wanted } from "./library";
+import type { Group, Missing, Model, Need, Project, Wanted } from "./library";
 
 export const KINDS = ["design", "part", "variation", "iteration", "group"] as const;
 export type Kind = (typeof KINDS)[number];
@@ -44,6 +44,8 @@ export interface Node {
   files: Model[];
   wanted: Wanted[];
   missing: Missing[];
+  /** Its own needs (#953). */
+  needs: Need[];
   /** Its own flags (#932). */
   starred: boolean;
   archived: boolean;
@@ -62,10 +64,10 @@ export interface Tree {
 
 export function buildTree(p: Project, showArchived = false): Tree {
   const flags = (x: { starred?: boolean; archived?: boolean }) => ({ starred: !!x.starred, archived: !!x.archived, gone: !!x.archived });
-  const root: Node = { id: null, group: null, name: p.title, kind: "root", parent: null, children: [], files: [], wanted: [], missing: [], ...flags(p.tree), models: 0, total: 0 };
+  const root: Node = { id: null, group: null, name: p.title, kind: "root", parent: null, children: [], files: [], wanted: [], missing: [], needs: p.tree.needs ?? [], ...flags(p.tree), models: 0, total: 0 };
   const byId = new Map<string, Node>();
   for (const g of p.tree.groups) {
-    byId.set(g.id, { id: g.id, group: g, name: g.name, kind: isKind(g.kind) ? g.kind : "group", parent: null, children: [], files: [], wanted: [], missing: [], ...flags(g), models: 0, total: 0 });
+    byId.set(g.id, { id: g.id, group: g, name: g.name, kind: isKind(g.kind) ? g.kind : "group", parent: null, children: [], files: [], wanted: [], missing: [], needs: g.needs ?? [], ...flags(g), models: 0, total: 0 });
   }
   const at = (id: string | null | undefined) => (id && byId.get(id)) || root;
   for (const g of p.tree.groups) {

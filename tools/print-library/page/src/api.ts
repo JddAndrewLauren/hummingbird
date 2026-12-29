@@ -24,12 +24,15 @@ export class WriteRefused extends Error {
 }
 
 export interface Written {
+  /** The project as read just after the write, by then perhaps changed by someone else. */
   project: Project;
+  /** The revision of `library.yaml` this write left: the only one the page may call its own (#953). */
+  revision: string;
   /** The new group's or wanted model's id. */
   id?: string;
 }
 
-async function send<T = Written>(method: "POST" | "PATCH", url: string, body: object): Promise<T> {
+async function send<T = Written>(method: "POST" | "PATCH" | "DELETE", url: string, body: object): Promise<T> {
   const res = await fetch(url, { method, headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) throw new WriteRefused((await res.text()) || `the service answered ${res.status}`, res.status);
   return (await res.json()) as T;
@@ -63,12 +66,35 @@ export function updateGroup(project: Project, id: string, patch: GroupPatch, rev
   return send("PATCH", `${base(project)}/groups/${encodeURIComponent(id)}`, { revision, ...patch });
 }
 
-/** What a flag write names: the project itself, one group, or one model (#932). */
+/** What a flag or need write names: the project itself, one group, or one model (#932). */
 export type FlagTarget = { group: string } | { model: string } | Record<string, never>;
 
 /** Stars or archives; an absent flag is left alone (#932). */
 export function setFlags(project: Project, target: FlagTarget, flags: { starred?: boolean; archived?: boolean }): Promise<Written> {
   return send("PATCH", `${base(project)}/flags`, { revision: project.tree.revision, ...target, ...flags });
+}
+
+// Needs (#953). Each write names the revision its edit began on, as sent
+// by `own-writes.ts`, and where the need sits: the project itself (`{}`), a
+// group or a model.
+
+export interface NeedPatch {
+  text?: string;
+  done?: boolean;
+}
+
+const needUrl = (project: Project, id: string) => `${base(project)}/needs/${encodeURIComponent(id)}`;
+
+export function addNeed(project: Project, target: FlagTarget, text: string, revision: string): Promise<Written> {
+  return send("POST", `${base(project)}/needs`, { revision, ...target, text });
+}
+
+export function changeNeed(project: Project, target: FlagTarget, id: string, patch: NeedPatch, revision: string): Promise<Written> {
+  return send("PATCH", needUrl(project, id), { revision, ...target, ...patch });
+}
+
+export function removeNeed(project: Project, target: FlagTarget, id: string, revision: string): Promise<Written> {
+  return send("DELETE", needUrl(project, id), { revision, ...target });
 }
 
 export interface NewWanted {

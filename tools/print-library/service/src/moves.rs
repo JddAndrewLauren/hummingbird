@@ -15,7 +15,7 @@
 //! **Across projects** a model's entry, or a group with everything below it
 //! (its descendants, the entries placed in any of them, its wanted models),
 //! leaves the source file and joins the destination's, keeping its flags,
-//! notes and unknown keys. An id the destination already uses is replaced by
+//! notes, needs (#953) and unknown keys. An id the destination already uses is replaced by
 //! a fresh one ([`groups::new_id`]), and the answer says which ([`Moved::ids`]).
 //!
 //! **Refused**: a group into itself or anything below it, anything into the
@@ -163,6 +163,26 @@ pub fn owners(main_clone: &Path) -> BTreeMap<String, String> {
             (stem, owner)
         })
         .collect()
+}
+
+/// Whether the entry for `stem` in the file of the project at `project_dir`
+/// is what places the model there, so that dropping it would hand the model
+/// to another project or leave it loose: its files sit outside the project's
+/// folder, or another project lists it too. A file that cannot be read may
+/// list it.
+pub(crate) fn placed_by_entry(project_dir: &Path, stem: &str) -> bool {
+    let id = project_dir.file_name().and_then(|n| n.to_str());
+    if folder_project(stem).as_deref() != id {
+        return true;
+    }
+    let Some(main_clone) = project_dir.parent().and_then(Path::parent) else { return true };
+    project_ids(main_clone).iter().filter(|other| Some(other.as_str()) != id).any(|other| {
+        match groups::read(&main_clone.join(scan::PROJECTS_DIR).join(other)) {
+            Ok(Read::Absent) => false,
+            Ok(Read::Ok { file, .. }) => file.models.iter().any(|m| m.path == stem),
+            Ok(Read::Broken { .. }) | Err(_) => true,
+        }
+    })
 }
 
 /// Whether `stem` is a plain relative path inside the synced folder: no
@@ -446,7 +466,7 @@ fn move_wanted_across(from: &mut LibraryFile, to: &mut LibraryFile, id: &str, de
 }
 
 fn entry_for(model: &str, group: Option<&str>) -> ModelEntry {
-    ModelEntry { path: model.to_string(), group: group.map(str::to_string), name: None, note: None, starred: false, archived: false, extra: BTreeMap::new() }
+    ModelEntry { path: model.to_string(), group: group.map(str::to_string), name: None, note: None, starred: false, archived: false, needs: Vec::new(), extra: BTreeMap::new() }
 }
 
 /// One file to write: its project's folder, the new text, and the bytes it
