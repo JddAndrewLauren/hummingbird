@@ -6,7 +6,7 @@
 //! (no window opens) and keeps the time it answers.
 //!
 //! **What is sliced** ([`time_model`]), the first of these a model has:
-//! 1. G-code, or a 3MF saved with its slice: the time is read, not sliced;
+//! 1. G-code, or a 3MF saved with every plate sliced: the time is read, not sliced;
 //! 2. a 3MF with print settings: sliced with those ([`Basis::Settings`]);
 //! 3. a 3MF without them, an STL or an OBJ: sliced with stock ones
 //!    ([`PRINTER`], [`PROCESS`], [`FILAMENT`], tree supports where the part
@@ -24,13 +24,15 @@
 //!
 //! The worker wakes on the change notices the pages get (`crate::watch`),
 //! slices one model at a time at low priority, and sends a notice after
-//! each, so a time appears on an open page by itself.
+//! each, so a time appears on an open page by itself. It also looks once a
+//! minute, for a cache deleted meanwhile.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -57,6 +59,11 @@ const BED: f32 = 256.0;
 /// Part of every fingerprint: raise it when the settings above or the way a
 /// time is found change, so kept times are found again.
 const RULES: u32 = 1;
+/// Why a part the slicer finds no place for on the bed has no time.
+const NO_FIT: &str = "it does not fit on the printer's bed as it lies";
+/// How often the worker looks at the queue unasked: the cache can be deleted,
+/// or written by another copy of the service, with no notice to wake it.
+const IDLE: Duration = Duration::from_secs(60);
 /// The longest one slice may take.
 const LIMIT: Duration = Duration::from_secs(600);
 
@@ -176,11 +183,17 @@ pub fn start(main_clone: PathBuf, models: PathBuf, cache: PathBuf, app: PathBuf,
                     hub.publish();
                     continue;
                 }
-                Ok(false) => {}
-                Err(e) => eprintln!("print-library: timing the queue: {e}"),
-            }
-            if notices.recv().is_err() {
-                return;
+                Ok(false) => {
+                    if notices.recv_timeout(IDLE) == Err(RecvTimeoutError::Disconnected) {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("print-library: timing the queue: {e}");
+                    if notices.recv().is_err() {
+                        return;
+                    }
+                }
             }
         }
     });
@@ -209,6 +222,9 @@ fn time_model(models: &Path, model: &str, app: &Path) -> Result<(u64, Basis), St
         .or_else(|| file("obj"))
         .ok_or_else(|| "none of its files can be sliced here".to_string())?;
     let seconds = slice(app, path, Setup::Stock { arrange: true }).or_else(|why| {
+        if why != NO_FIT {
+            return Err(why);
+        }
         // Bambu Studio will not arrange a part nearly as big as the bed,
         // though it slices one already in the middle of it. Only an STL is
         // moved here, so a 3MF's own STL stands in for it.
@@ -257,7 +273,7 @@ enum Setup {
 }
 
 struct Project {
-    /// Every plate's time, if the file was saved with its slice.
+    /// Every plate's time, if the file was saved with all of them sliced.
     seconds: Option<u64>,
     /// It holds print settings.
     settings: bool,
@@ -265,17 +281,23 @@ struct Project {
 
 fn read_3mf(path: &Path) -> Option<Project> {
     let mut zip = zip::ZipArchive::new(fs::File::open(path).ok()?).ok()?;
-    let mut info = String::new();
-    if let Ok(entry) = zip.by_name("Metadata/slice_info.config") {
-        let _ = entry.take(1024 * 1024).read_to_string(&mut info);
-    }
+    let mut text = |name: &str| {
+        let mut text = String::new();
+        if let Ok(entry) = zip.by_name(name) {
+            let _ = entry.take(16 * 1024 * 1024).read_to_string(&mut text);
+        }
+        text
+    };
+    let info = text("Metadata/slice_info.config");
+    // Only a sliced plate has a time, so one with parts and none is unsliced.
+    let filled = text("Metadata/model_settings.config").split("<plate>").skip(1).filter(|p| p.contains("<model_instance>")).count();
     let plates: Vec<u64> = info
         .split("key=\"prediction\" value=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next()?.parse().ok())
         .collect();
     let settings = zip.index_for_name("Metadata/project_settings.config").is_some();
-    Some(Project { seconds: Some(plates.iter().sum()).filter(|s| *s > 0), settings })
+    Some(Project { seconds: Some(plates.iter().sum()).filter(|s| *s > 0 && plates.len() >= filled), settings })
 }
 
 /// The time a slicer wrote in its G-code's comments: Bambu Studio's and
@@ -358,7 +380,7 @@ fn slice(app: &Path, path: &Path, setup: Setup) -> Result<u64, String> {
     if !status.success() {
         let said = result["error_string"].as_str().unwrap_or("it gave no reason");
         if said.contains("no object fully inside it") {
-            return Err("it does not fit on the printer's bed as it lies".into());
+            return Err(NO_FIT.into());
         }
         return Err(format!("Bambu Studio could not slice it: {said}"));
     }

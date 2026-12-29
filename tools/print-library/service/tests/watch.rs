@@ -130,6 +130,8 @@ fn a_model_file_leaving_is_a_notice() {
 fn the_change_stream_carries_a_notice_to_an_open_page() {
     let dir = tempfile::tempdir().unwrap();
     let built = fixture::build(&fixture::shipped(), dir.path()).unwrap();
+    // With nothing queued, the print-time worker sends no notice of its own.
+    fs::remove_file(built.main_clone.join("queue.yaml")).unwrap();
     let page = tempfile::tempdir().unwrap();
     fs::write(page.path().join("index.html"), "<!doctype html>").unwrap();
     // A fixed high port: the Host rule needs the port before the bind.

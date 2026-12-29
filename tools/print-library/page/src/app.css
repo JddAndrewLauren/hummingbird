@@ -377,7 +377,8 @@ button.q-thumb:focus-visible { outline: none; box-shadow: var(--ring-focus); }
   background: var(--surface-card); color: var(--text-secondary); }
 .q-row .qty button:hover:not([disabled]) { border-color: var(--border-strong); color: var(--text-primary); }
 .q-row .qty button[disabled] { color: var(--text-muted); cursor: not-allowed; }
-.q-row .time { grid-area: tm; justify-self: end; white-space: nowrap; }
+/* About 55px wide: `~14h 48m` fits untracked, a longer one wraps. */
+.q-row .time { grid-area: tm; justify-self: end; text-align: right; letter-spacing: 0; }
 .q-row button.pill { grid-area: st; border: 0; min-width: 76px; justify-content: center; }
 .q-row button.pill:active:not([disabled]) { transform: scale(var(--press-scale)); }
 .q-row .iconbtn { grid-area: x; justify-self: end; }

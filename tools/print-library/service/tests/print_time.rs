@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use print_library::print_time::{self, cache_path, time_next};
@@ -14,7 +14,12 @@ use print_library::server::{handle, Site};
 use print_library::watch::Hub;
 use serde_json::{json, Value};
 
+/// One test at a time: Linux refuses to run a script ("text file busy")
+/// while a process another test is starting still holds it open for writing.
+static TURN: Mutex<()> = Mutex::new(());
+
 struct Lib {
+    _turn: MutexGuard<'static, ()>,
     dir: tempfile::TempDir,
     site: Site,
     app: PathBuf,
@@ -23,6 +28,7 @@ struct Lib {
 impl Lib {
     /// Queues each of `models` (stems), all in the synced folder `p`.
     fn new(models: &[&str]) -> Lib {
+        let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         for folder in ["clone", "checkouts", "models/p", "app/MacOS"] {
@@ -37,7 +43,7 @@ impl Lib {
         fs::write(at("clone/queue.yaml"), format!("version: 1\nrows:\n{rows}")).unwrap();
         let site = Site { main_clone: at("clone"), checkouts: at("checkouts"), models: at("models"), page: at("page"), port: 4926, template: None, ledger: at("written.json"), inbox: None };
         let app = at("app");
-        let lib = Lib { dir, site, app };
+        let lib = Lib { _turn: turn, dir, site, app };
         lib.slicer(0, json!({ "sliced_plates": [{ "total_predication": 3600.4 }, { "total_predication": 60.0 }] }));
         lib
     }
@@ -69,8 +75,12 @@ impl Lib {
 
     /// The first row's time, as the page reads it.
     fn time(&self) -> Value {
+        self.time_of(0)
+    }
+
+    fn time_of(&self, row: usize) -> Value {
         let r = handle(&self.site, "GET", "/api/queue", Some("127.0.0.1:4926"), None);
-        serde_json::from_slice::<Value>(&r.body).unwrap()["rows"][0]["time"].clone()
+        serde_json::from_slice::<Value>(&r.body).unwrap()["rows"][row]["time"].clone()
     }
 }
 
@@ -143,11 +153,12 @@ fn a_time_already_in_the_file_is_read_not_sliced() {
 fn a_model_that_cannot_be_sliced_says_why_and_does_not_hold_up_the_rest() {
     let lib = Lib::new(&["huge", "plate"]);
     lib.put("huge.stl", "mesh");
-    lib.put("plate.ply", "mesh");
+    lib.put("plate.gcode", "; total estimated time: 2m 0s\n");
     lib.slicer(206, json!({ "error_string": "Outside the plate." }));
     assert!(lib.next());
     assert_eq!(lib.time(), json!({ "state": "failed", "why": "Bambu Studio could not slice it: Outside the plate." }));
-    assert!(lib.next(), "the next row is timed");
+    assert!(lib.next());
+    assert_eq!(lib.time_of(1)["seconds"], 120, "the next row is timed");
     assert!(!lib.next(), "a failure is not tried again by itself");
     assert_eq!(lib.runs().len(), 1);
 }
@@ -175,9 +186,26 @@ fn the_worker_retries_old_failures_and_tells_the_pages() {
     assert_eq!(lib.time()["state"], "failed");
     let hub = Arc::new(Hub::default());
     let page = hub.subscribe();
-    print_time::start(lib.site.main_clone.clone(), lib.site.models.clone(), cache, lib.app.clone(), hub);
+    print_time::start(lib.site.main_clone.clone(), lib.site.models.clone(), cache, lib.app.clone(), Arc::clone(&hub));
     page.recv_timeout(Duration::from_secs(30)).expect("a notice once the time is known");
     assert_eq!(lib.time()["state"], "ready");
+
+    // Idle now, it wakes for a model queued later.
+    lib.put("late.stl", "mesh");
+    fs::write(lib.site.main_clone.join("queue.yaml"), "version: 1\nrows:\n  - { model: p/box }\n  - { model: p/late }\n").unwrap();
+    hub.publish();
+    page.recv_timeout(Duration::from_secs(30)).expect("the queue's own notice");
+    page.recv_timeout(Duration::from_secs(30)).expect("a notice once the later time is known");
+    assert_eq!(lib.time_of(1)["state"], "ready");
+
+    // Started again, it keeps the times it has.
+    let again = Arc::new(Hub::default());
+    let page = again.subscribe();
+    lib.put("last.stl", "mesh");
+    fs::write(lib.site.main_clone.join("queue.yaml"), "version: 1\nrows:\n  - { model: p/box }\n  - { model: p/last }\n").unwrap();
+    print_time::start(lib.site.main_clone.clone(), lib.site.models.clone(), cache_path(&lib.site.ledger), lib.app.clone(), again);
+    page.recv_timeout(Duration::from_secs(30)).expect("a notice for the new model");
+    assert_eq!(lib.runs().iter().filter(|r| r.ends_with("box.stl")).count(), 1);
 }
 
 #[test]
@@ -197,9 +225,40 @@ fn a_part_the_slicer_will_not_arrange_is_centred_from_its_stl_and_sliced_again()
     fs::write(&path, script).unwrap();
     lib.next();
     assert_eq!(lib.time(), json!({ "state": "ready", "seconds": 60, "basis": "defaults" }));
-    assert_eq!(lib.runs().len(), 2);
+    let runs = lib.runs();
+    assert_eq!(runs.len(), 2);
+    assert!(runs[1].ends_with("placed.stl") && runs[1].contains("--arrange 0"));
 
     lib.put("long.stl", "solid text");
     lib.next();
     assert_eq!(lib.time()["why"], "it does not fit on the printer's bed as it lies");
+}
+
+#[test]
+fn a_3mf_with_only_some_plates_sliced_is_sliced_whole() {
+    let info = "<plate><metadata key=\"prediction\" value=\"100\"/></plate>";
+    let full = "<plate><model_instance></model_instance></plate>";
+    let project = |plates: &str| a_3mf(&[("Metadata/project_settings.config", "{}"), ("Metadata/slice_info.config", info), ("Metadata/model_settings.config", plates)]);
+    let lib = Lib::new(&["box"]);
+    lib.put("box.3mf", project(&format!("{full}{full}")));
+    lib.next();
+    assert_eq!(lib.time(), json!({ "state": "ready", "seconds": 3660, "basis": "settings" }));
+    // An empty plate has nothing to slice.
+    lib.put("box.3mf", project(&format!("{full}<plate></plate>")));
+    lib.next();
+    assert_eq!(lib.time(), json!({ "state": "ready", "seconds": 100, "basis": "sliced" }));
+}
+
+#[test]
+fn a_failure_other_than_placing_is_not_tried_again_from_the_stl() {
+    let lib = Lib::new(&["bad"]);
+    lib.put("bad.3mf", a_3mf(&[("3D/3dmodel.model", "<model/>")]));
+    let mut stl = vec![0u8; 80];
+    stl.extend(1u32.to_le_bytes());
+    stl.extend([0; 50]);
+    lib.put("bad.stl", stl);
+    lib.slicer(1, json!({ "error_string": "Broken mesh." }));
+    lib.next();
+    assert_eq!(lib.time()["why"], "Bambu Studio could not slice it: Broken mesh.");
+    assert_eq!(lib.runs().len(), 1);
 }
