@@ -7,6 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import type { Inbox } from "./inbox";
 import type { Library, Need, Project, Supply } from "./library";
 import { isMet, joinSupplies, stepOf, waitedFor } from "./supplies";
 
@@ -82,9 +83,15 @@ const file = () => ({ revision: `s${srev}`, error: null, supplies });
 const shown = (id: string) => project(id, needs[id], `${id}${revs[id]}`);
 const queue = () => ({ revision: `q${queued.length}`, error: null, rows: queued.map((model) => ({ model, qty: 1, state: "queued", missing: false })) });
 
+let inbox: Inbox | null = null;
 async function service(url: string, init: RequestInit = {}): Promise<Response> {
   const method = init.method ?? "GET";
   if (url === "/api/commit") return json({ branch: "main", blocked: null, files: [], message: "" });
+  if (url === "/api/inbox") return json(inbox);
+  if (url === "/api/inbox/keep") {
+    inbox = { items: [], others: [] };
+    return json({ model: "projects/a/models/clip/clip", readme: "projects/a/models/clip/README.md", left: [] }, 201);
+  }
   if (method === "GET") return json(url === "/api/queue" ? queue() : { projects: Object.keys(needs).map(shown), loose: [], notes: [], supplies: file() });
   const body = JSON.parse(init.body as string) as Record<string, unknown>;
   writes.push({ method, url, body });
@@ -160,6 +167,7 @@ beforeEach(() => {
   revs = { a: 1, b: 1, c: 1 };
   queued = [];
   outside = null;
+  inbox = null;
   writes.length = 0;
   vi.stubGlobal("fetch", vi.fn(service));
   vi.stubGlobal(
@@ -220,6 +228,26 @@ describe("the Supplies list", () => {
     expect($(".notice").textContent).toContain("Not saved — supplies.yaml changed on disk");
     expect(supplies[0].state).toBe("ordered");
     expect($('[data-supplies] [data-supply="s-petg"]').textContent).toContain("By hand");
+  });
+
+  it("shares the front page with waiting downloads and the Ready to print filter", async () => {
+    const clip = { file: "clip.stl", revision: "i1", size: 1, modified: null, title: "Clip", designer: null, license: null, profile: null, picture: false, problem: null, copies: [], kept: null, search: null };
+    inbox = { items: [clip], others: [] };
+    await open("?ready=1");
+    expect(all("[data-download]")).toHaveLength(1);
+    expect(listed()).toEqual(["s-petg", "s-wick"]);
+    expect(readyIds()).toEqual([]);
+    // Keeping one reads the library again, and the next write still lands.
+    await click($('[data-download] button[type="submit"]'));
+    expect(all("[data-download]")).toHaveLength(0);
+    expect($(".inbox .notice").textContent).toContain("Kept Clip");
+    await click(box("[data-supplies]", "s-petg", "Arrived")!);
+    await click(box("[data-supplies]", "s-petg", "Dried")!);
+    expect(readyIds()).toEqual(["a", "b"]);
+    // A refused supply write is said under the inbox, beside the list.
+    srev = 9;
+    await click(box("[data-supplies]", "s-wick", "Arrived")!);
+    expect($(".inbox + .notice").textContent).toContain("Not saved — supplies.yaml changed on disk");
   });
 
   it("does not send a write on over an outside save behind the one before it", async () => {

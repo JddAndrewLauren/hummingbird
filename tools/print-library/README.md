@@ -46,6 +46,8 @@ glossary and is not this tool's.
   ignores these, so each exists only in the checkout that made it.
 - **Synced model folder**: one folder (in Dropbox) that mirrors the
   notebook's relative paths and holds the model files the repo does not.
+- **Inbox**: one synced folder where downloaded models wait until each is
+  kept or skipped. Every computer's downloads can go there.
 - **Write-up**: a project's `README.md`. Its front matter holds the
   **status** (`idea`, `researching`, `designing`, `printing`, `done`,
   `shelved`) and the tags; its `## ` headings are its **sections**.
@@ -97,11 +99,13 @@ checkouts = "/Users/someone/notebook-checkouts"   # the folder holding its other
 models = "/Users/someone/Synced/notebook-models"  # the synced model folder
 port = 4925                                       # optional: the page's port (default 4925)
 project_template = "templates/project.md"         # optional: New's template, repo-relative to the main clone
+inbox = "/Users/someone/Synced/notebook-inbox"    # optional: where downloads wait
 ```
 
 Each path must be a readable folder; a missing or unreadable one stops the
 run with an error naming the key and the path. The synced model folder may
-not sit inside the main clone or the checkouts folder, nor hold either.
+not sit inside the main clone or the checkouts folder, nor hold either, and
+the inbox may not overlap any of the three.
 
 The page's commit (#934) keeps its ledger, the list of files the page
 wrote since the last commit, in `written.json` beside this config file:
@@ -204,7 +208,8 @@ gets a card with what could be read (`service/src/writeup.rs`).
 Since #927 a card also carries a strip of up to four model thumbnails, and
 opens its project: the write-up's header (status, tags, description and
 next step, read-only) over every model as a card (thumbnail, name,
-formats; a model with no STL says so instead). A model is a stem (see the
+formats; a model with no STL shows its 3MF's picture, or says so when there
+is none). A model is a stem (see the
 glossary). Clicking a model opens
 the **viewer** over the page: orbit and zoom, its size in millimetres (the
 bounding box, in the file's own units), its files with size and age as
@@ -392,17 +397,19 @@ is refused, nothing is written, and the page shows the file as it is now (a
 field edit reads the library again and says so above the page; the reader
 shows the new content, with the unsaved text kept beside it to copy from).
 A write goes to a temporary file beside the target and is renamed over it,
-so the file is always whole (`service/src/files.rs`). The page never writes a
-model file, and never deletes or renames anything.
+so the file is always whole (`service/src/files.rs`). Outside the inbox (see
+"The download inbox") the page never writes a model file, and never deletes
+or renames anything.
 
 **Loopback only.** The service binds `127.0.0.1`, refuses a request whose
 `Host` is not a loopback name with its own port, and refuses a write whose
 `Origin` is not its own page (`service/src/server.rs`). Besides commits
 (#934), it writes these files in the notebook: each project's
 `library.yaml`, the notebook's `queue.yaml` and `supplies.yaml` (all below),
-and markdown (write-ups and notes, as above). Its page and routes never write, move or delete a model file; the
-automatic gather (above) is the one writer of model files, in the synced
-folder only, and it never deletes.
+and markdown (write-ups and notes, as above, and a kept download's README).
+Two things write model files, in the synced folder only: the automatic
+gather (above), and Keep, which puts a download in a new folder. Neither
+deletes or moves one there.
 
 The routes:
 
@@ -476,6 +483,13 @@ The routes:
   the commit of the files named; 409 while a merge or rebase is in
   progress, on a detached `HEAD` or when a file changed since it was
   drawn, staging nothing.
+- `GET /api/inbox`, `GET /api/inbox/picture/<file>`, `POST
+  /api/inbox/keep` `{file, revision, date, title?, source?, project?}` and
+  `POST /api/inbox/skip` `{file, revision}`: the download inbox. 409 when
+  the file is gone or changed since it was drawn, 422 when it cannot be
+  filed; nothing is done either way.
+- `GET /api/picture/<path>`: the picture a 3MF in the synced model folder
+  carries, confined like the file route.
 - `GET /api/queue` and its writes (#933): `POST /api/queue` `{revision,
   models}` adds, `PATCH /api/queue/<index>` `{revision, qty?, state?}`,
   `DELETE /api/queue/<index>` `{revision}` and `POST
@@ -486,6 +500,47 @@ Each write names the revision it was based on and is answered 409, with
 the file as it is now, when the file changed on disk since; the routes'
 bodies are in `service/src/server.rs`'s header. The scan's projects carry
 their write-up's `revision`.
+
+## The download inbox
+
+Models downloaded from the web wait in one synced folder, the config's
+`inbox`; the front page's **Downloads** section shows each as a card, with
+the picture, title, designer, license and print profile a 3MF carries.
+
+- **Keep** files it, in one click: the model goes to
+  `models/downloaded/<name>/` in the synced model folder, and a `README.md`
+  saying where it came from to the same path in the main clone, for the
+  commit button to commit. The name comes from the title and never collides
+  with an existing folder, here or in another checkout. Only once the copy has been read back and the
+  README written does the file leave the inbox.
+- The chevron opens what can be said first: another title, the link to its
+  public page, and a project, which files it under
+  `projects/<id>/models/<name>/` instead. No 3MF names its public page, so
+  one from MakerWorld offers a search for it, and its README links that
+  search when no link was given.
+- **Skip** moves it to the inbox's own `skipped` folder. Nothing is deleted;
+  empty that folder by hand.
+- Files with the same bytes are one card, and one the synced model folder
+  already holds says where. A 3MF that does not open or an STL that is cut
+  short, usually one still syncing or being unpacked, cannot be kept yet;
+  other formats are not checked, so let those finish first. Files that are not models are named below the
+  cards: unpack a zip into the inbox by hand. Subfolders are not looked at.
+
+A model with no STL shows the picture its 3MF carries on its card, waiting
+or kept, and once kept in the viewer too.
+
+To set it up:
+
+1. Install a copy of the app that has the inbox (see "Install"): an older one
+   refuses a config that names it.
+2. Make the folder, beside the synced model folder and not inside it, add
+   `inbox` to the config and restart the app.
+3. On each computer, point the slicer's download folder at it (Bambu Studio:
+   Preferences), and save browser downloads of models there. Where the sync
+   service can keep files online only, set this folder to stay on the
+   computer that runs the app, since it reads every file in it.
+
+`service/src/inbox.rs` has the rules.
 
 ## queue.yaml
 
@@ -543,7 +598,7 @@ supplies:                 # in the order they were added
   cannot be read, needs naming a supply say so and count as unmet.
 
 - `GET /api/events`: the change stream (#935), server-sent events. The
-  service watches the main clone and the synced model folder and sends one
+  service watches the main clone, the synced model folder and the inbox and sends one
   `change` event per run of changes (a checkout or a gather run is one), so
   an open page refetches the scan and redraws in place: same project, same
   scroll, same open sheet, nothing typed lost. Git's own folder and editor
@@ -708,7 +763,8 @@ an image), linked to and from the herb planter's write-up; a `queue.yaml`
 with rows from two projects (one printing, one printed, one whose file is
 gone); a `supplies.yaml` with two supplies still ordered, one of which
 needs drying and holds up two projects (the herb planter and the tool
-wall); and an invented project template (`templates/project.md`) that the
+wall); an inbox with a 3MF there twice, an STL, a file the library already
+holds and a zip; and an invented project template (`templates/project.md`) that the
 demo's config names, so New works. The copy's git config names an invented
 author, so Commit works. Everything the page writes, and every commit,
 goes into the temp copy.

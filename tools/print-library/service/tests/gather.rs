@@ -107,6 +107,7 @@ fn fixture() -> Fixture {
         models: root.join("synced-models"),
         port: None,
         project_template: None,
+        inbox: None,
     }
     .check()
     .unwrap();
@@ -305,6 +306,20 @@ fn a_models_folder_inside_a_checkout_is_refused() {
     let inside = fx.main().join("projects");
     let err = Config { models: inside, ..fx.config.clone() }.check().unwrap_err();
     assert!(matches!(err, ConfigError::Overlap { key: "models", inside_key: "main_clone", .. }), "{err}");
+}
+
+#[test]
+fn an_inbox_overlapping_any_other_folder_is_refused() {
+    let fx = fixture();
+    let apart = fx.root.join("inbox");
+    fs::create_dir_all(&apart).unwrap();
+    assert!(Config { inbox: Some(apart), ..fx.config.clone() }.check().unwrap().inbox.is_some());
+    let inside = fx.config.models.join("inbox");
+    fs::create_dir_all(&inside).unwrap();
+    for (inbox, with) in [(inside, "models"), (fx.main().join("projects"), "main_clone"), (fx.root.clone(), "main_clone")] {
+        let err = Config { inbox: Some(inbox), ..fx.config.clone() }.check().unwrap_err();
+        assert!(matches!(err, ConfigError::Overlap { key: "inbox", inside_key, .. } if inside_key == with), "{err}");
+    }
 }
 
 #[test]

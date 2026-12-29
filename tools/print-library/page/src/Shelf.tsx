@@ -9,7 +9,9 @@
 // Since #953 the Ready to print chip keeps only the projects `needs.ts`
 // calls ready, and leaves the loose folders out.
 // Since #954 the supplies still being waited for are listed above the grid
-// (`SuppliesList`), and a refused write is said at the top (`notice`).
+// (`SuppliesList`), and a refused write is said above the order (`notice`).
+// The download inbox (`InboxSection`) sits above it all when something
+// waits, whatever the filter; the notice goes under it, by what it is about.
 // Pure: it draws what it is given, so the tests render it without a server.
 import { Box, Printer } from "lucide-react";
 import type { ReactNode } from "react";
@@ -55,15 +57,18 @@ export interface ShelfProps {
   onPlace?: (p: Place) => void;
   /** A write's outcome worth saying. */
   notice?: string | null;
+  /** The download inbox. */
+  inbox?: ReactNode;
 }
 
 const nothing = () => {};
 
-export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, ready = false, onReady = nothing, actsFor, looseActsFor, placeHref = () => "#", onPlace = nothing, notice = null }: ShelfProps) {
+export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, ready = false, onReady = nothing, actsFor, looseActsFor, placeHref = () => "#", onPlace = nothing, notice = null, inbox }: ShelfProps) {
   const printable = projects.filter(isReady);
   const shown = ready ? printable : showArchived ? projects : projects.filter((p) => !p.tree.archived);
   return (
     <>
+      {inbox}
       {notice && (
         <p className="notice" role="status">
           {notice}

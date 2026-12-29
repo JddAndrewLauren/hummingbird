@@ -11,7 +11,7 @@ const PORT: u16 = 4926;
 fn site(page: &std::path::Path) -> (tempfile::TempDir, Site) {
     let dir = tempfile::tempdir().unwrap();
     let built = fixture::build(&fixture::shipped(), dir.path()).unwrap();
-    let site = Site { main_clone: built.main_clone, models: built.models, page: page.to_path_buf(), port: PORT, template: built.project_template, ledger: built.ledger };
+    let site = Site { main_clone: built.main_clone, checkouts: built.checkouts, models: built.models, page: page.to_path_buf(), port: PORT, template: built.project_template, ledger: built.ledger, inbox: Some(built.inbox) };
     (dir, site)
 }
 
@@ -238,5 +238,15 @@ fn the_scan_route_carries_the_notes() {
     assert_eq!(notes.len(), 3);
     for key in ["path", "title", "group"] {
         assert!(notes[0].get(key).is_some(), "missing `{key}` in {}", notes[0]);
+    }
+}
+
+#[test]
+fn an_stls_type_follows_its_decoded_name() {
+    let page = page();
+    let (_d, site) = site(page.path());
+    for url in ["/api/file/projects/cable-tidy/clip-large.stl", "/api/file/projects/cable-tidy/clip-large%2Estl"] {
+        let r = handle(&site, "GET", url, Some("127.0.0.1:4926"), None);
+        assert_eq!((r.status, r.content_type), (200, "model/stl"), "{url}");
     }
 }

@@ -101,7 +101,7 @@ pub fn fill(template: &str, title: &str, date: &str) -> Result<String, NewError>
     edit::apply(&text, &Field::Title(title.to_string())).map_err(|e| NewError::Invalid(e.to_string()))
 }
 
-fn is_date(s: &str) -> bool {
+pub(crate) fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 10 && b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() })
 }
@@ -123,7 +123,7 @@ fn template(main_clone: &Path, rel: &str) -> Result<String, NewError> {
 }
 
 /// Whether `name` is taken in `dir`, regardless of case.
-fn taken(dir: &Path, name: &str) -> bool {
+pub(crate) fn taken(dir: &Path, name: &str) -> bool {
     let Ok(entries) = fs::read_dir(dir) else { return false };
     entries.filter_map(Result::ok).any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name))
 }

@@ -61,6 +61,7 @@ import { addNeed, addSupplyNeed, changeNeed, changeSupply, createGroup, createWa
 import { starredThings, type StarredThing } from "./flags";
 import { count } from "./format";
 import { Header } from "./Header";
+import { InboxSection } from "./InboxSection";
 import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
 import { NeedsList, QueueWarningNote, type NeedWrites } from "./NeedsList";
@@ -554,6 +555,15 @@ export function App() {
             ready={ready}
             onReady={toggleReady}
             actsFor={(p) => (p.tree.error ? null : actsFor(p))}
+            inbox={
+              <InboxSection
+                changes={changes}
+                projects={liveProjects}
+                modelHref={(path) => href({ project: null, model: path })}
+                onModel={(path) => go({ project: null, model: path })}
+                onKept={reload}
+              />
+            }
             looseActsFor={(m) => <MoveActs what="model" onMove={() => setMoving(looseThing(m))} />}
             placeHref={(p) => href(placeRoute(p))}
             onPlace={openPlace}

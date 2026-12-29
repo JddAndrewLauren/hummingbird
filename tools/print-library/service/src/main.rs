@@ -111,7 +111,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let ledger = path.parent().unwrap_or(std::path::Path::new(".")).join(commit::LEDGER_FILE);
             // Held until the server ends; `demo` has no checkouts to gather.
             let _auto = autogather::start(config.clone()).map_err(|e| format!("watching the checkouts: {e}"))?;
-            serve(Site { main_clone: config.main_clone, models: config.models, page, port, template: config.project_template, ledger })
+            serve(Site { main_clone: config.main_clone, checkouts: config.checkouts, models: config.models, page, port, template: config.project_template, ledger, inbox: config.inbox })
         }
         _ => {
             // Kept, not cleaned up: the server runs until the process is
@@ -125,7 +125,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let built = fixture::build(&fixture::shipped(), &dir).map_err(|e| e.to_string())?;
             println!("print-library: demo library built in {}", dir.display());
             let port = flags.port.unwrap_or(DEMO_PORT);
-            serve(Site { main_clone: built.main_clone, models: built.models, page, port, template: built.project_template, ledger: built.ledger })
+            serve(Site { main_clone: built.main_clone, checkouts: built.checkouts, models: built.models, page, port, template: built.project_template, ledger: built.ledger, inbox: Some(built.inbox) })
         }
     }
 }

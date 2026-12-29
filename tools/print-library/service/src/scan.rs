@@ -426,7 +426,7 @@ fn group(files: Vec<(String, std::path::PathBuf)>) -> Vec<Model> {
 
 /// `file` relative to `root`, with `/` separators; `None` when it is not
 /// under `root` or a component is not UTF-8.
-fn relative(root: &Path, file: &Path) -> Option<String> {
+pub(crate) fn relative(root: &Path, file: &Path) -> Option<String> {
     let rel = file.strip_prefix(root).ok()?;
     let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
     Some(parts?.join("/"))
@@ -435,7 +435,7 @@ fn relative(root: &Path, file: &Path) -> Option<String> {
 /// Calls `visit(path, file_name)` for every file under `dir`, skipping
 /// hidden files and [`SKIP_DIRS`]. A missing or unreadable folder visits
 /// nothing.
-fn walk(dir: &Path, visit: &mut dyn FnMut(&Path, &str)) {
+pub(crate) fn walk(dir: &Path, visit: &mut dyn FnMut(&Path, &str)) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.filter_map(Result::ok) {
         let Ok(name) = entry.file_name().into_string() else { continue };
@@ -461,7 +461,7 @@ fn has_extension(name: &str, list: &[&str]) -> bool {
     }
 }
 
-fn mtime(path: &Path) -> Option<i64> {
+pub(crate) fn mtime(path: &Path) -> Option<i64> {
     let modified = fs::metadata(path).ok()?.modified().ok()?;
     Some(modified.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64)
 }

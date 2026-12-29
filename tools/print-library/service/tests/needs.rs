@@ -28,7 +28,7 @@ impl Lib {
     fn new() -> Lib {
         let dir = tempfile::tempdir().unwrap();
         let built = fixture::build(&fixture::shipped(), dir.path()).unwrap();
-        let site = Site { main_clone: built.main_clone, models: built.models, page: dir.path().join("no-page"), port: 4926, template: built.project_template, ledger: built.ledger };
+        let site = Site { main_clone: built.main_clone, checkouts: built.checkouts, models: built.models, page: dir.path().join("no-page"), port: 4926, template: built.project_template, ledger: built.ledger, inbox: Some(built.inbox) };
         Lib { _dir: dir, site }
     }
 

@@ -46,6 +46,7 @@ const queue = () => ({ revision: `q${queued.length}`, error: null, rows: queued.
 async function service(url: string, init: RequestInit = {}): Promise<Response> {
   const method = init.method ?? "GET";
   if (url === "/api/commit") return json({ branch: "main", blocked: null, files: [], message: "" });
+  if (url === "/api/inbox") return json(null);
   if (method === "GET") return json(url === "/api/queue" ? queue() : { projects: [waiting(), project("free", [], "f1")], loose: [], notes: [] });
   const body = JSON.parse(init.body as string) as Record<string, unknown>;
   writes.push({ method, url, body });
