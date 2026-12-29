@@ -6,7 +6,7 @@
 // write answers the project scanned afresh, which the page swaps in, so
 // the outline, the breadcrumbs and the cards redraw without a reload. A
 // move (#930) can write two projects' files, and answers both.
-import type { Project } from "./library";
+import type { Project, Supplies } from "./library";
 import type { Thing } from "./move";
 import type { Kind } from "./tree";
 
@@ -30,6 +30,10 @@ export interface Written {
   revision: string;
   /** The new group's or wanted model's id. */
   id?: string;
+  /** Only when the write made a supply (#954): the supplies as read just
+   * after it, and the revision it left `supplies.yaml` at. */
+  supplies?: Supplies;
+  supplies_revision?: string;
 }
 
 async function send<T = Written>(method: "POST" | "PATCH" | "DELETE", url: string, body: object): Promise<T> {
@@ -87,6 +91,35 @@ const needUrl = (project: Project, id: string) => `${base(project)}/needs/${enco
 
 export function addNeed(project: Project, target: FlagTarget, text: string, revision: string): Promise<Written> {
   return send("POST", `${base(project)}/needs`, { revision, ...target, text });
+}
+
+/** The supply a new need waits on (#954): one in `supplies.yaml`, or a new one. */
+export type SupplyChoice = { id: string } | { name: string; needs_drying: boolean };
+
+/** Adds a need for a supply. A new supply is made with it, both files
+ * written or neither, against `suppliesRevision`. */
+export function addSupplyNeed(project: Project, target: FlagTarget, choice: SupplyChoice, revision: string, suppliesRevision: string): Promise<Written> {
+  const supply = "id" in choice ? choice : { ...choice, revision: suppliesRevision };
+  return send("POST", `${base(project)}/needs`, { revision, ...target, supply });
+}
+
+/** An absent field is left alone. */
+export interface SupplyPatch {
+  name?: string;
+  state?: "ordered" | "arrived";
+  needs_drying?: boolean;
+  dried?: boolean;
+}
+
+/** A supply changed (#954): the supplies as read just after the write, and
+ * the revision the write itself left. */
+export interface SuppliesWritten {
+  supplies: Supplies;
+  revision: string;
+}
+
+export function changeSupply(id: string, patch: SupplyPatch, revision: string): Promise<SuppliesWritten> {
+  return send<SuppliesWritten>("PATCH", `/api/supplies/${encodeURIComponent(id)}`, { revision, ...patch });
 }
 
 export function changeNeed(project: Project, target: FlagTarget, id: string, patch: NeedPatch, revision: string): Promise<Written> {

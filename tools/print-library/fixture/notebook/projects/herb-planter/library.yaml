@@ -2,7 +2,8 @@
 # holding parts, variations, a pair of iterations, an empty part (Saucer),
 # a wanted model, and in the plain design an entry whose file is gone.
 # Its needs (#953) sit at all three levels: one on the project, one on the
-# Pot, one on a model, and a met one on the Reservoir.
+# Pot, one on a model, and a met one on the Reservoir. The Reservoir and the
+# Wick holder also wait on supplies (#954, ../../supplies.yaml).
 version: 1
 starred: false
 archived: false
@@ -76,6 +77,7 @@ groups:
     archived: false
     needs:
       - { id: n4lk03, kind: other, text: Leak check overnight, done: true }
+      - { id: n4pe06, kind: supply, supply: s4pe01 }
   - id: g4wk08
     name: Wick holder
     kind: part
@@ -85,6 +87,8 @@ groups:
     status: idea
     starred: false
     archived: false
+    needs:
+      - { id: n4wk07, kind: supply, supply: s4wk02 }
   - id: g4dt09
     name: Drip tray
     kind: part

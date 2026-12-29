@@ -55,7 +55,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -63,8 +63,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
+use crate::files::{self, BothError, Prepared, Torn};
 use crate::moves;
 use crate::needs::{self, Need, NeedView};
+use crate::supplies;
 
 /// The file's name in a project's folder.
 pub const FILE: &str = "library.yaml";
@@ -115,6 +117,13 @@ impl Default for LibraryFile {
             wanted: Vec::new(),
             extra: BTreeMap::new(),
         }
+    }
+}
+
+impl LibraryFile {
+    /// Every need in the file: the project's own, each group's, each entry's.
+    pub(crate) fn all_needs(&self) -> impl Iterator<Item = &Need> {
+        self.needs.iter().chain(self.groups.iter().flat_map(|g| &g.needs)).chain(self.models.iter().flat_map(|m| &m.needs))
     }
 }
 
@@ -276,20 +285,22 @@ pub fn parse(text: &str) -> Result<LibraryFile, String> {
 
 /// Reads the `library.yaml` in `project_dir`.
 pub fn read(project_dir: &Path) -> io::Result<Read> {
+    Ok(read_with_bytes(project_dir)?.0)
+}
+
+/// [`read`], with the bytes it read (`None` when there is no file).
+fn read_with_bytes(project_dir: &Path) -> io::Result<(Read, Option<Vec<u8>>)> {
     let bytes = match fs::read(project_dir.join(FILE)) {
         Ok(b) => b,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Read::Absent),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Read::Absent, None)),
         Err(e) => return Err(e),
     };
     let revision = revision(&bytes);
-    let text = match String::from_utf8(bytes) {
-        Ok(t) => t,
-        Err(_) => return Ok(Read::Broken { error: format!("{FILE} is not UTF-8"), revision }),
-    };
-    Ok(match parse(&text) {
+    let read = match std::str::from_utf8(&bytes).map_err(|_| format!("{FILE} is not UTF-8")).and_then(parse) {
         Ok(file) => Read::Ok { file, revision },
         Err(error) => Read::Broken { error, revision },
-    })
+    };
+    Ok((read, Some(bytes)))
 }
 
 /// What the scan shows of `read`, given the stems that have files.
@@ -423,9 +434,13 @@ pub enum WriteError {
     NoModel(String),
     /// The need named is not on that project, group or model (#953).
     NoNeed(String),
+    /// `supplies.yaml` refused its part of the write (#954).
+    Supplies(supplies::WriteError),
     /// The request itself is wrong.
     Invalid(String),
     Io(io::Error),
+    /// Two files, half written and not undone (#954).
+    Torn(Torn),
 }
 
 impl std::fmt::Display for WriteError {
@@ -437,7 +452,9 @@ impl std::fmt::Display for WriteError {
             WriteError::NoModel(path) => write!(f, "no model `{path}` in this project"),
             WriteError::NoNeed(id) => write!(f, "no need `{id}` there"),
             WriteError::Invalid(m) => write!(f, "{m}"),
+            WriteError::Supplies(e) => e.fmt(f),
             WriteError::Io(e) => write!(f, "writing {FILE}: {e}"),
+            WriteError::Torn(t) => write!(f, "not saved, and not undone: {t}"),
         }
     }
 }
@@ -445,6 +462,21 @@ impl std::fmt::Display for WriteError {
 impl From<io::Error> for WriteError {
     fn from(e: io::Error) -> Self {
         WriteError::Io(e)
+    }
+}
+
+impl From<supplies::WriteError> for WriteError {
+    fn from(e: supplies::WriteError) -> Self {
+        WriteError::Supplies(e)
+    }
+}
+
+impl From<BothError> for WriteError {
+    fn from(e: BothError) -> Self {
+        match e {
+            BothError::Io(e) => WriteError::Io(e),
+            BothError::Torn(t) => WriteError::Torn(t),
+        }
     }
 }
 
@@ -743,11 +775,15 @@ fn check_group(file: &LibraryFile, id: Option<&str>) -> Result<Option<String>, W
 /// A fresh id: `prefix` and six base-36 characters, used by no group,
 /// wanted model or need in the file.
 pub fn new_id(file: &LibraryFile, prefix: char) -> String {
+    let taken: HashSet<&str> =
+        file.groups.iter().map(|g| g.id.as_str()).chain(file.wanted.iter().map(|w| w.id.as_str())).chain(file.all_needs().map(|n| n.id())).collect();
+    fresh_id(prefix, |id| taken.contains(id))
+}
+
+/// `prefix` and six base-36 characters that are not `taken`.
+pub(crate) fn fresh_id(prefix: char, taken: impl Fn(&str) -> bool) -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let needs = file.needs.iter().chain(file.groups.iter().flat_map(|g| &g.needs)).chain(file.models.iter().flat_map(|m| &m.needs));
-    let taken: HashSet<&str> =
-        file.groups.iter().map(|g| g.id.as_str()).chain(file.wanted.iter().map(|w| w.id.as_str())).chain(needs.map(|n| n.id())).collect();
     loop {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
         let mut x = nanos ^ COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(std::process::id());
@@ -761,7 +797,7 @@ pub fn new_id(file: &LibraryFile, prefix: char) -> String {
             id.push(DIGITS[(x % 36) as usize] as char);
             x /= 36;
         }
-        if !taken.contains(id.as_str()) {
+        if !taken(&id) {
             return id;
         }
     }
@@ -770,7 +806,14 @@ pub fn new_id(file: &LibraryFile, prefix: char) -> String {
 /// Reads the file, checks `base` against it, applies `change`, and writes
 /// the result atomically. Nothing is written when any step refuses.
 pub(crate) fn edit<T>(project_dir: &Path, base: &str, change: impl FnOnce(&mut LibraryFile) -> Result<T, WriteError>) -> Result<Wrote<T>, WriteError> {
-    let read = read(project_dir)?;
+    let (made, revision, write) = prepare(project_dir, base, change)?.at(project_dir.join(FILE));
+    files::write_all(&[write])?;
+    Ok(Wrote { made, revision })
+}
+
+/// [`edit`] up to the write: the file read once, checked and changed.
+pub(crate) fn prepare<T>(project_dir: &Path, base: &str, change: impl FnOnce(&mut LibraryFile) -> Result<T, WriteError>) -> Result<Prepared<T>, WriteError> {
+    let (read, original) = read_with_bytes(project_dir)?;
     if read.revision() != base {
         return Err(WriteError::Stale { current: read.revision().to_string() });
     }
@@ -779,13 +822,9 @@ pub(crate) fn edit<T>(project_dir: &Path, base: &str, change: impl FnOnce(&mut L
         Read::Ok { file, .. } => file,
         Read::Broken { error, .. } => return Err(WriteError::Broken(error)),
     };
-    let out = change(&mut file)?;
+    let made = change(&mut file)?;
     let text = serde_yaml_ng::to_string(&file).map_err(|e| WriteError::Io(io::Error::other(e)))?;
-    let mut tmp = tempfile::Builder::new().prefix(".library.yaml.").tempfile_in(project_dir)?;
-    tmp.write_all(text.as_bytes())?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(project_dir.join(FILE)).map_err(|e| WriteError::Io(e.error))?;
-    Ok(Wrote { made: out, revision: revision(text.as_bytes()) })
+    Ok(Prepared { made, text, original })
 }
 
 #[cfg(test)]

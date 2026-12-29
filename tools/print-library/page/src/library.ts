@@ -8,7 +8,8 @@
 // `api.ts` writes. Since #932 the project, each group and each model carry
 // `starred` and `archived` (`Flags`); the scan returns archived things,
 // marked, and `flags.ts` decides what hiding them means. Since #953 all
-// three carry their own needs, and `needs.ts` decides what those hold up.
+// three carry their own needs, and `needs.ts` decides what those hold up;
+// since #954 the scan carries the supplies some of them name.
 
 /** Star and archive (#932). Absent reads as `false`. */
 export interface Flags {
@@ -20,10 +21,35 @@ export interface Flags {
 export interface Need {
   /** Unique where the need sits, not across the file. */
   id: string;
-  /** `other` is free-form; any other kind is shown, never changed. */
+  /** `other` is free-form, `supply` waits on a supply (#954); any other
+   * kind is shown, never changed. */
   kind: string;
   text: string;
   done: boolean;
+  /** Kind `supply`: the id of the supply it names. Its `text` and `done`
+   * are the supply's, filled in by `supplies.ts`'s `joinSupplies`. */
+  supply?: string;
+  /** Kind `supply`, once joined: the supply, `null` when it is not there. */
+  item?: Supply | null;
+}
+
+/** A material or part being waited for (#954), shared by every project. */
+export interface Supply {
+  id: string;
+  name: string;
+  state: "ordered" | "arrived";
+  needs_drying: boolean;
+  /** Only ever true once arrived, on one that needs drying. */
+  dried: boolean;
+}
+
+/** The notebook's `supplies.yaml`, as the scan reads it. */
+export interface Supplies {
+  /** What a write names, so a file changed on disk since is never overwritten. */
+  revision: string;
+  /** Why the file cannot be read; while set, writes are refused. */
+  error: string | null;
+  supplies: Supply[];
 }
 
 export interface Counts {
@@ -158,6 +184,8 @@ export interface Library {
   projects: Project[];
   loose: LooseFolder[];
   notes: Note[];
+  /** What the needs of kind `supply` name (#954). Absent reads as none. */
+  supplies?: Supplies;
 }
 
 export async function fetchLibrary(): Promise<Library> {

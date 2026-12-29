@@ -53,6 +53,10 @@
 //! so the page can show and restore them. Since #953 all three also carry
 //! their own **needs** (`crate::needs`), met ones included.
 //!
+//! **supplies** (#954): the notebook's `supplies.yaml`, as
+//! `crate::supplies` reads it, in the same answer as the needs that name
+//! them, so the page never draws one without the other.
+//!
 //! **Ownership** (#930): a model belongs to the project whose
 //! `library.yaml` lists it, else to the project whose folder holds it
 //! (`crate::moves::owners`). So a model moved into another project is that
@@ -86,6 +90,7 @@ use crate::groups::{self, Tree};
 use crate::models::is_model;
 use crate::moves;
 use crate::needs::NeedView;
+use crate::supplies::{self, Supplies};
 use crate::writeup::{self, FrontMatter};
 
 /// The folder of the main clone that holds the projects.
@@ -201,6 +206,8 @@ pub struct Library {
     pub projects: Vec<Project>,
     pub loose: Vec<LooseFolder>,
     pub notes: Vec<Note>,
+    /// `supplies.yaml` (#954): what the needs of kind `supply` name.
+    pub supplies: Supplies,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
@@ -235,7 +242,7 @@ pub fn library(main_clone: &Path, models: &Path) -> io::Result<Library> {
         .into_iter()
         .map(|(path, files)| LooseFolder { path, models: group(files) })
         .collect();
-    Ok(Library { projects, loose, notes: notes(main_clone) })
+    Ok(Library { projects, loose, notes: notes(main_clone), supplies: supplies::read(main_clone) })
 }
 
 /// Every note under [`NOTES_DIRS`] in `main_clone`, sorted by path. A

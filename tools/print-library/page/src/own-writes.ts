@@ -1,7 +1,9 @@
-// The page's own writes to one project's `library.yaml`, one after another
-// (#953). Leaving a field saves it, and the same click can tick a box: two
-// writes begun on one revision, of which the service would refuse the
-// second as stale although nothing but this page changed the file.
+// The page's own writes to one file, one after another: a project's
+// `library.yaml` (#953), named by the project's id, or `supplies.yaml`
+// (#954), named by `SUPPLIES`. Leaving a field saves it, and the same click
+// can tick a box: two writes begun on one revision, of which the service
+// would refuse the second as stale although nothing but this page changed
+// the file.
 //
 // So each write waits for the one before it, and one begun on revision A is
 // sent as B when this page's own write took A to B. A revision this page
@@ -9,6 +11,14 @@
 // write (the safe-write rule, plan #924). When the page reads a revision
 // that is not the last one it wrote, the file moved on without it, and
 // every link is forgotten (`saw`).
+//
+// A write to both files runs in both chains, the project's first. Nothing
+// holding the supplies' chain ever waits for a project's, so the two
+// cannot wait on each other.
+
+/** The chain of `supplies.yaml`: no project's id holds a `/`. */
+export const SUPPLIES = "/supplies.yaml";
+
 interface Chain {
   next: Map<string, string>;
   last: string | null;

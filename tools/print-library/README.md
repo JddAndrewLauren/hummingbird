@@ -63,8 +63,16 @@ glossary and is not this tool's.
   (STL, 3MF, OBJ, PLY, AMF, G-code); a CAD file alone is not.
 - **Need**: something that must be met before the real print, written on a
   project, a group or a model. It is **met** once ticked, else **unmet**.
-  This version writes one kind, free-form text ("Needs measurements" is a
-  one-click text, not a kind).
+  This version writes two kinds: free-form text ("Needs measurements" is a
+  one-click text, not a kind), and a **supply**.
+- **Supply**: a material or part being waited for, listed once for the whole
+  notebook in `supplies.yaml` and named by the needs waiting on it, in any
+  number of projects. It is **ordered**, then **arrived**; one that needs
+  drying can then be ticked **dried**. A need for it is met when it has
+  arrived and, if it needs drying, is dried. Not an inventory: only what is
+  waited for is listed.
+- **Missing supply**: what a need shows when the supply it names is not in
+  the file. It counts as unmet.
 - **Held**: a model with an unmet need of its own, of a group above it or of
   its project.
 - **Ready to print**: a project that is not archived, done or shelved, and
@@ -284,7 +292,7 @@ the queue as it was drawn when clicked, so an edit in between is refused.
 
 Since #934 the header has a **commit** button counting the files the page
 has changed since the last commit (a write-up field, a whole document, a
-new project, a `library.yaml`, the queue). It opens a card hung under it:
+new project, a `library.yaml`, the queue, the supplies). It opens a card hung under it:
 the branch the main clone has checked out, the page's own files (ticked),
 then the files changed both by the page and by something else (an editor,
 an agent), unticked, since they hold edits the page did not make; a
@@ -313,6 +321,17 @@ page's **Ready to print** chip keeps only the projects that are ready
 never called ready. Queuing something held adds it and shows a warning
 naming what is unmet, and its queue row says it is not ready; nothing is
 refused. One file decides all of it (`page/src/needs.ts`).
+
+Since #954 "A supply" beside a new need offers the supplies still being
+waited for, or takes a new one by name and whether it needs drying. The
+front page lists every **supply** still waited for above the projects: its
+name, its step, and links to what waits on it (something archived says so).
+Its name, its Arrived and Dried ticks and whether it needs drying are
+changed there or on any need that names it, and every card, the Ready to
+print filter, the queue's rows and an open queue warning follow at once.
+Unticking Arrived sets it back to ordered and unticks Dried. A met supply
+leaves the list and still shows, met, on the needs naming it, where it can
+be set back. `page/src/supplies.ts` decides all of it.
 
 Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen
@@ -379,17 +398,17 @@ model file, and never deletes or renames anything.
 **Loopback only.** The service binds `127.0.0.1`, refuses a request whose
 `Host` is not a loopback name with its own port, and refuses a write whose
 `Origin` is not its own page (`service/src/server.rs`). Besides commits
-(#934), it writes three kinds of file in the notebook: each project's `library.yaml` and the
-notebook's `queue.yaml` (both below), and markdown (write-ups and notes,
-as above). Its page and routes never write, move or delete a model file; the
+(#934), it writes these files in the notebook: each project's
+`library.yaml`, the notebook's `queue.yaml` and `supplies.yaml` (all below),
+and markdown (write-ups and notes, as above). Its page and routes never write, move or delete a model file; the
 automatic gather (above) is the one writer of model files, in the synced
 folder only, and it never deletes.
 
 The routes:
 
 - `GET /api/projects`: every project as `service/src/scan.rs` describes it,
-  with its models and sources, the loose model folders, and the notes,
-  read from disk on every request.
+  with its models and sources, the loose model folders, the notes and the
+  supplies, read from disk on every request.
 - `GET /api/file/<path>`: one model file from the synced model folder, by
   its repo-relative path. Read-only (any other method is refused), and it
   cannot be walked out of that folder: a path with `..`, a root or a NUL
@@ -421,7 +440,16 @@ The routes:
   done?}` changes one, and `DELETE` of that path `{revision, group? |
   model?}` removes it. The answers are the group writes'; 404 for a need
   that is not there, 422 for an empty text or a need of a kind this version
-  does not know (`service/src/needs.rs`).
+  does not know (`service/src/needs.rs`). With `supply` in place of `text`
+  (#954) the need waits on a supply: `{id}` names one, and `{name,
+  needs_drying?, revision}` makes one against `supplies.yaml`'s revision,
+  writing both files or neither (as a move does); the answer then also has
+  `supplies` and the `supplies_revision` the write left. Such a need can
+  only be removed; a change is refused with 422.
+- `PATCH /api/supplies/<id>` (#954): `{revision, name?, state?,
+  needs_drying?, dried?}` changes one supply, `revision` being
+  `supplies.yaml`'s, and answers `{supplies, revision}`; the statuses are
+  the group writes', 404 for a supply that is not there.
 - `POST /api/move` (#930): `{from: {project, revision}, group | model |
   wanted, to: {project, revision, group}}` moves a group (with everything
   below it), a model or a wanted model to a group, or to a project's top
@@ -486,6 +514,34 @@ rows:                     # in the order they were added; never ordered by hand
   fixed by hand; a write is a temporary file renamed over the old one.
   Comments in a hand-edited file do not survive a write from the page.
 
+## supplies.yaml
+
+The supplies live in `supplies.yaml` at the root of the main clone
+(`service/src/supplies.rs` is the reader and writer). With no file there are
+none; the first new supply writes it. Version 1:
+
+```yaml
+version: 1                # required; another version is not read
+supplies:                 # in the order they were added
+  - id: s9m2c4d           # generated, stable: what a need names
+    name: ASA, black
+    state: ordered        # ordered | arrived
+    needs_drying: true
+    dried: false          # only ever true once arrived, on one that needs drying
+```
+
+- **Only what is waited for.** Every write to the file drops the supplies no
+  need names in any project, archived things included. While any project's
+  `library.yaml` cannot be read, nothing is dropped, since that file may
+  name one. Removing the last need for a supply writes only `library.yaml`;
+  the supply leaves the page at once and the file at its next write.
+- **Read tolerantly.** A null reads as absent, a bare number or `true` as
+  text, and an unknown state as ordered. Only a supply with no `id` makes
+  the file unreadable. What a write did not touch goes back as it was, and
+  keys this version does not know are kept.
+- **Never overwritten blind**, by `queue.yaml`'s rules above. While the file
+  cannot be read, needs naming a supply say so and count as unmet.
+
 - `GET /api/events`: the change stream (#935), server-sent events. The
   service watches the main clone and the synced model folder and sends one
   `change` event per run of changes (a checkout or a gather run is one), so
@@ -515,9 +571,12 @@ starred: false            # the project's own flags (#932)
 archived: false
 needs:                    # what it is waiting for (#953); left out when there are none
   - id: n4k7q2x           # unique among the needs beside it
-    kind: other           # free-form; any other kind is kept, shown, never changed
+    kind: other           # free-form; a kind not listed here is kept, shown, never changed
     text: Needs measurements
     done: false           # true once met
+  - id: n8c3d5f
+    kind: supply          # waits on a supply (#954); its state is never kept here
+    supply: s9m2c4d       # an id in supplies.yaml
 groups:                   # array order is display order
   - id: g4k7q2x           # generated, stable, never changed: a rename keeps it
     name: Box
@@ -647,7 +706,9 @@ write-up with no front matter, one whose front matter is never closed; two
 loose model folders; a few notes under `kb/` and `resources/` (one with
 an image), linked to and from the herb planter's write-up; a `queue.yaml`
 with rows from two projects (one printing, one printed, one whose file is
-gone); and an invented project template (`templates/project.md`) that the
+gone); a `supplies.yaml` with two supplies still ordered, one of which
+needs drying and holds up two projects (the herb planter and the tool
+wall); and an invented project template (`templates/project.md`) that the
 demo's config names, so New works. The copy's git config names an invented
 author, so Commit works. Everything the page writes, and every commit,
 goes into the temp copy.
