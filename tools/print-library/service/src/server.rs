@@ -12,7 +12,7 @@
 //!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
 //! It writes each project's `library.yaml` (#929, #930, #932), the notebook's
-//! `queue.yaml` (#933) and markdown in the main clone (#931): a write-up's
+//! `queue.yaml` (#933) and `supplies.yaml` (#954), and markdown in the main clone (#931): a write-up's
 //! fields, a write-up's or a note's whole text, and a new project's
 //! write-up. Every write obeys the safe-write rule (`crate::groups`,
 //! `crate::queue`, `crate::files`). It holds no
@@ -50,10 +50,16 @@
 //!     the project;
 //!   - `POST /api/projects/<id>/needs` `{revision, group? | model?, text}`
 //!     (#953): adds a free-form need to the project itself, or to the group
-//!     or model named; `PATCH /api/projects/<id>/needs/<need>` `{revision,
+//!     or model named. With `supply` in place of `text` (#954) the need
+//!     waits on a supply: `{id}` names one in `supplies.yaml`, and
+//!     `{name, needs_drying?, revision}` makes one, `revision` being
+//!     `supplies.yaml`'s; that writes both files or neither, and the answer
+//!     gains `supplies` (read afresh) and `supplies_revision` (the one the
+//!     write left); `PATCH /api/projects/<id>/needs/<need>` `{revision,
 //!     group? | model?, text?, done?}` changes one and `DELETE` of the same
 //!     path `{revision, group? | model?}` removes it. 404 for a need that is
-//!     not there, 422 for an empty text or a kind this version does not know.
+//!     not there, 422 for an empty text, a kind this version does not know,
+//!     or a change to a need for a supply, which can only be removed.
 //!
 //!   409 when the file changed on disk since that revision, or cannot be
 //!   read (nothing is written either way: the page reloads); 404 for a
@@ -69,6 +75,12 @@
 //!   project written, scanned afresh, and each moved group's id (a new one
 //!   where the destination already used it). The statuses are the group
 //!   writes'.
+//! - `PATCH /api/supplies/<id>` (#954) `{revision, name?, state?,
+//!   needs_drying?, dried?}`: changes one supply by `crate::supplies`'s
+//!   rules, answering `{"supplies": <read afresh>, "revision": <the one the
+//!   write itself left>}`. The scan carries the supplies, so there is no
+//!   `GET`. Statuses as for the group writes, 404 being a supply that is not
+//!   there.
 //! - The queue (#933): `GET /api/queue` answers `crate::queue::Queue`; each
 //!   write is a JSON body naming the queue's `revision`, answering
 //!   `{"queue": <the queue, read afresh>}`. The rules are `crate::queue`'s:
@@ -134,7 +146,7 @@ use serde_json::json;
 use crate::edit::{self, Field};
 use crate::files::{self, WriteError};
 use crate::new_project::{self, NewError};
-use crate::{groups, moves, needs, queue, scan};
+use crate::{groups, moves, needs, queue, scan, supplies};
 use crate::watch::{self, Hub};
 
 /// The change stream's content type: an answer with it is a stream to hold
@@ -271,6 +283,9 @@ fn touched(method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
     if path == "/api/queue" || path.starts_with("/api/queue/") {
         return vec![(queue::FILE.to_string(), "Changed the print queue".to_string())];
     }
+    if path.starts_with("/api/supplies/") {
+        return vec![(supplies::FILE.to_string(), "Changed the supplies".to_string())];
+    }
     if path == "/api/move" {
         // A move writes the `library.yaml` it leaves and the one it reaches (#930).
         let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
@@ -287,7 +302,13 @@ fn touched(method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
         Some("needs") => format!("Changed the needs of {id}"),
         _ => return Vec::new(),
     };
-    vec![(tree(&id), what)]
+    let mut files = vec![(tree(&id), what)];
+    // A new supply is written with the need naming it (#954).
+    let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    if method == "POST" && !v["supply"]["name"].is_null() {
+        files.push((supplies::FILE.to_string(), "Changed the supplies".to_string()));
+    }
+    files
 }
 
 /// `GET` and `POST /api/commit` (#934).
@@ -384,6 +405,12 @@ fn route(site: &Site, method: &str, path: &str, body: &[u8]) -> Reply {
     }
     if let Some(rest) = path.strip_prefix("/api/queue").filter(|r| r.is_empty() || r.starts_with('/')) {
         return queue_route(site, method, rest, body);
+    }
+    if let Some(id) = path.strip_prefix("/api/supplies/") {
+        if method != "PATCH" {
+            return Reply::text(405, "method not allowed");
+        }
+        return patch_supply(&site.main_clone, id, body);
     }
     if let Some(rest) = path.strip_prefix("/api/projects/") {
         return group_write(site, method, rest, body);
@@ -562,12 +589,6 @@ struct Targeted<T> {
     change: T,
 }
 
-/// A new need's text (#953).
-#[derive(serde::Deserialize)]
-struct NewNeed {
-    text: String,
-}
-
 /// A need's removal names nothing more than where it is.
 #[derive(serde::Deserialize)]
 struct NoChange {}
@@ -619,6 +640,8 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
     // What a write made (a new thing's id, if any) and the revision it left.
     let made = |w: groups::Wrote<String>| (Some(w.made), w.revision);
     let plain = |w: groups::Wrote<()>| (None, w.revision);
+    // The revision a write that made a supply left `supplies.yaml` at (#954).
+    let mut supplies_left = None;
     let wrote = match route {
         "group" => parse::<groups::NewGroup>(body).map(|b| groups::create_group(&dir, &b.revision, b.change).map(made)),
         "wanted" => parse::<groups::NewWanted>(body).map(|b| groups::create_wanted(&dir, &b.revision, b.change).map(made)),
@@ -626,9 +649,12 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
             let stems = stems()?;
             Ok(groups::set_flags(&dir, &rev, &target, flags, &stems).map(plain))
         }),
-        "need" => targeted::<NewNeed>(body).and_then(|(rev, target, new)| {
+        "need" => targeted::<needs::NewNeed>(body).and_then(|(rev, target, new)| {
             let stems = stems()?;
-            Ok(needs::add(&dir, &rev, &target, &new.text, &stems).map(made))
+            Ok(needs::add(&site.main_clone, &dir, &rev, &target, &new, &stems).map(|added| {
+                supplies_left = added.supplies;
+                made(added.need)
+            }))
         }),
         "need patch" | "need removal" => {
             let Some(need) = percent_decode(parts[2]) else { return Reply::text(404, "no such need") };
@@ -664,10 +690,36 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
             if let Some(made) = id_made {
                 json["id"] = made.into();
             }
+            if let Some(left) = supplies_left {
+                json["supplies"] = json!(supplies::read(&site.main_clone));
+                json["supplies_revision"] = left.into();
+            }
             Reply { status: if matches!(route, "patch" | "flags" | "need patch" | "need removal") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
         }
         Ok(None) => Reply::text(404, "no such project"),
         Err(e) => Reply::text(500, &format!("scan failed: {e}")),
+    }
+}
+
+/// Changes one supply (#954).
+fn patch_supply(main_clone: &Path, encoded_id: &str, body: &[u8]) -> Reply {
+    let Some(id) = percent_decode(encoded_id) else { return Reply::text(404, "no such supply") };
+    let patch: Based<supplies::SupplyPatch> = match body_of(body) {
+        Ok(p) => p,
+        Err(reply) => return reply,
+    };
+    match supplies::update(main_clone, &patch.revision, &id, patch.change) {
+        Ok(done) => Reply::json(200, json!({ "supplies": supplies::read(main_clone), "revision": done.revision })),
+        Err(e) => Reply::text(supply_status(&e), &e.to_string()),
+    }
+}
+
+fn supply_status(e: &supplies::WriteError) -> u16 {
+    match e {
+        supplies::WriteError::Stale | supplies::WriteError::Broken(_) => 409,
+        supplies::WriteError::NoSupply(_) => 404,
+        supplies::WriteError::Invalid(_) => 422,
+        supplies::WriteError::Io(_) => 500,
     }
 }
 
@@ -685,7 +737,7 @@ fn move_write(site: &Site, body: &[u8]) -> Reply {
         Err(moves::MoveError::NoProject(id)) => return Reply::text(404, &format!("no project `{id}` in the notebook")),
         Err(moves::MoveError::Write(e)) => return Reply::text(write_status(&e), &e.to_string()),
         // Half written and not undone: never an ordinary failure (#930 review).
-        Err(e @ moves::MoveError::Torn { .. }) => return Reply::text(500, &format!("not saved, and not undone: {e}")),
+        Err(e @ moves::MoveError::Torn(_)) => return Reply::text(500, &format!("not saved, and not undone: {e}")),
     };
     let mut projects = Vec::new();
     for id in &moved.projects {
@@ -705,7 +757,8 @@ fn write_status(e: &groups::WriteError) -> u16 {
         groups::WriteError::Stale { .. } | groups::WriteError::Broken(_) => 409,
         groups::WriteError::NoGroup(_) | groups::WriteError::NoModel(_) | groups::WriteError::NoNeed(_) => 404,
         groups::WriteError::Invalid(_) => 422,
-        groups::WriteError::Io(_) => 500,
+        groups::WriteError::Supplies(e) => supply_status(e),
+        groups::WriteError::Io(_) | groups::WriteError::Torn(_) => 500,
     }
 }
 

@@ -1,0 +1,7 @@
+# The invented fixture's supplies (#954): the PETG needs drying and holds up
+# two projects (the herb planter's Reservoir and the tool wall); the wick
+# does not need drying and holds up one part.
+version: 1
+supplies:
+  - { id: s4pe01, name: "PETG, clear", state: ordered, needs_drying: true, dried: false }
+  - { id: s4wk02, name: "Cotton wick, 3 mm", state: ordered, needs_drying: false, dried: false }

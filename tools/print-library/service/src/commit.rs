@@ -2,7 +2,7 @@
 //! the last commit, and the commit of exactly those.
 //!
 //! **The ledger.** Every write the page makes (a write-up field, a whole
-//! document, a new project, a `library.yaml`, the queue) is recorded, by
+//! document, a new project, a `library.yaml`, the queue, the supplies) is recorded, by
 //! the server, in a small JSON file *outside* the notebook repo: beside the
 //! config file for `serve`, in the demo's temp folder for `demo`. It names
 //! the main clone it belongs to (a ledger for another clone is read as

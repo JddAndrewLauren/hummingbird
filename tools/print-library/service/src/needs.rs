@@ -3,8 +3,15 @@
 //! or on a model's entry in `library.yaml` (`crate::groups` reads and writes
 //! the file, and its safe-write rules hold here unchanged).
 //!
-//! A need has an id, a `kind`, a `text` and `done`. This version writes and
-//! changes only the free-form kind, [`OTHER`]. A need of any other kind is
+//! A need has an id and a `kind`. The free-form kind, [`OTHER`], has a
+//! `text` and `done`. The [`SUPPLY`] kind (#954) has only the id of a
+//! `supply` in the notebook's `supplies.yaml` (`crate::supplies`): its state
+//! is always the supply's, so it is added and removed here and never ticked,
+//! and the scan reports a `done` found on one as false. Adding one can make
+//! the supply too, and then both files are written or neither
+//! (`crate::files::write_all`), `supplies.yaml` first: if the machine stops
+//! between the two, what is left is a supply nothing names, which the next
+//! write drops. A need of any other kind is
 //! kept with every key it has, listed by the scan, and refused as a target
 //! here: a tool that does not know what a kind means must not change it.
 //! A need is held as the mapping it was read as ([`Need`]), so one that a
@@ -31,10 +38,15 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 
+use crate::files;
 use crate::groups::{self, LibraryFile, Target, WriteError, Wrote};
+use crate::supplies;
 
 /// The free-form kind: text and a checkbox.
 pub const OTHER: &str = "other";
+
+/// Waiting on a supply: the id of one in `supplies.yaml` (#954).
+pub const SUPPLY: &str = "supply";
 
 /// The longest text a need takes, in characters.
 const MAX_TEXT: usize = 300;
@@ -73,6 +85,14 @@ impl Need {
         need
     }
 
+    fn on(id: &str, supply: &str) -> Self {
+        let mut need = Need(Mapping::new());
+        need.set("id", id.into());
+        need.set("kind", SUPPLY.into());
+        need.set("supply", supply.into());
+        need
+    }
+
     fn set(&mut self, key: &str, value: Value) {
         self.0.insert(key.into(), value);
     }
@@ -94,7 +114,12 @@ impl Need {
     }
 
     pub fn done(&self) -> bool {
-        self.0.get("done").and_then(Value::as_bool).unwrap_or(false)
+        self.kind() != SUPPLY && self.0.get("done").and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// The id of the supply it names, if any.
+    pub fn supply(&self) -> Option<String> {
+        self.0.get("supply").and_then(supplies::scalar)
     }
 }
 
@@ -105,11 +130,17 @@ pub struct NeedView {
     pub kind: String,
     pub text: String,
     pub done: bool,
+    /// Only on a need of kind [`SUPPLY`] that names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supply: Option<String>,
 }
 
 /// The scan's view of a list of needs, in the file's order.
 pub fn view(needs: &[Need]) -> Vec<NeedView> {
-    needs.iter().map(|n| NeedView { id: n.id().into(), kind: n.kind().into(), text: n.text().into(), done: n.done() }).collect()
+    needs
+        .iter()
+        .map(|n| NeedView { id: n.id().into(), kind: n.kind().into(), text: n.text().into(), done: n.done(), supply: n.supply().filter(|_| n.kind() == SUPPLY) })
+        .collect()
 }
 
 /// Reads a list, a bare `needs:` left by a hand edit being an empty one.
@@ -124,15 +155,67 @@ pub struct NeedPatch {
     pub done: Option<bool>,
 }
 
-/// Adds a free-form need at the end of `target`'s list and returns its id.
-/// `stems` are the project's models that have files: only those take one.
-pub fn add(project_dir: &Path, base: &str, target: &Target, text: &str, stems: &HashSet<String>) -> Result<Wrote<String>, WriteError> {
-    groups::edit(project_dir, base, |file| {
-        let text = clean_text(text)?;
-        let id = groups::new_id(file, 'n');
-        needs_of(file, target, stems)?.push(Need::new(&id, text));
-        Ok(id)
-    })
+/// A new need: a free-form `text`, or a `supply`. Exactly one of them.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct NewNeed {
+    pub text: Option<String>,
+    pub supply: Option<SupplyChoice>,
+}
+
+/// The supply a new need waits on: one in the file, by `id`, or a new one,
+/// by `name`, made against `revision` of `supplies.yaml`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SupplyChoice {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub needs_drying: Option<bool>,
+    pub revision: Option<String>,
+}
+
+/// A need added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added {
+    pub need: Wrote<String>,
+    /// The revision this left `supplies.yaml` at, when it made a supply.
+    pub supplies: Option<String>,
+}
+
+/// Adds a need at the end of `target`'s list. `stems` are the project's
+/// models that have files: only those take one.
+pub fn add(main_clone: &Path, project_dir: &Path, base: &str, target: &Target, new: &NewNeed, stems: &HashSet<String>) -> Result<Added, WriteError> {
+    let one = |need| Added { need, supplies: None };
+    match (&new.text, &new.supply) {
+        (Some(text), None) => groups::edit(project_dir, base, |file| {
+            let text = clean_text(text)?;
+            let id = groups::new_id(file, 'n');
+            needs_of(file, target, stems)?.push(Need::new(&id, text));
+            Ok(id)
+        })
+        .map(one),
+        (None, Some(SupplyChoice { id: Some(supply), name: None, .. })) => {
+            supplies::check(main_clone, supply)?;
+            groups::edit(project_dir, base, |file| wait_on(file, target, supply, stems)).map(one)
+        }
+        (None, Some(SupplyChoice { id: None, name: Some(name), needs_drying, revision: Some(from) })) => {
+            let supply = supplies::prepare_new(main_clone, from, name, needs_drying.unwrap_or(false))?;
+            let need = groups::prepare(project_dir, base, |file| wait_on(file, target, &supply.made, stems))?;
+            let (_, supplies, first) = supply.at(main_clone.join(supplies::FILE));
+            let (made, revision, second) = need.at(project_dir.join(groups::FILE));
+            files::write_all(&[first, second])?;
+            Ok(Added { need: Wrote { made, revision }, supplies: Some(supplies) })
+        }
+        _ => Err(WriteError::Invalid("name a `text`, or a `supply` by its `id` or by a new `name` and the `revision` of supplies.yaml".into())),
+    }
+}
+
+fn wait_on(file: &mut LibraryFile, target: &Target, supply: &str, stems: &HashSet<String>) -> Result<String, WriteError> {
+    let id = groups::new_id(file, 'n');
+    let needs = needs_of(file, target, stems)?;
+    if needs.iter().any(|n| n.kind() == SUPPLY && n.supply().as_deref() == Some(supply)) {
+        return Err(WriteError::Invalid("it is already waiting on that supply".into()));
+    }
+    needs.push(Need::on(&id, supply));
+    Ok(id)
 }
 
 /// Rewords, ticks or unticks one need in place.
@@ -142,7 +225,7 @@ pub fn update(project_dir: &Path, base: &str, target: &Target, id: &str, patch: 
     }
     groups::edit(project_dir, base, |file| {
         let needs = needs_of(file, target, stems)?;
-        let i = position(needs, id)?;
+        let i = position(needs, id, &[OTHER])?;
         if let Some(text) = &patch.text {
             needs[i].set("text", clean_text(text)?.into());
         }
@@ -157,7 +240,7 @@ pub fn update(project_dir: &Path, base: &str, target: &Target, id: &str, patch: 
 pub fn remove(project_dir: &Path, base: &str, target: &Target, id: &str, stems: &HashSet<String>) -> Result<Wrote<()>, WriteError> {
     groups::edit(project_dir, base, |file| {
         let needs = needs_of(file, target, stems)?;
-        let i = position(needs, id)?;
+        let i = position(needs, id, &[OTHER, SUPPLY])?;
         needs.remove(i);
         if let Target::Model(path) = target {
             groups::drop_bare_entry(project_dir, file, path);
@@ -174,10 +257,13 @@ fn needs_of<'a>(file: &'a mut LibraryFile, target: &Target, stems: &HashSet<Stri
     })
 }
 
-/// Where `id` is in `needs`, refusing a kind this version does not know.
-fn position(needs: &[Need], id: &str) -> Result<usize, WriteError> {
+/// Where `id` is in `needs`, refusing a kind not in `kinds`.
+fn position(needs: &[Need], id: &str, kinds: &[&str]) -> Result<usize, WriteError> {
     let i = needs.iter().position(|n| n.id() == id).ok_or_else(|| WriteError::NoNeed(id.to_string()))?;
-    if needs[i].kind() != OTHER {
+    if needs[i].kind() == SUPPLY && !kinds.contains(&SUPPLY) {
+        return Err(WriteError::Invalid("a need for a supply is met by its supply; change that".into()));
+    }
+    if !kinds.contains(&needs[i].kind()) {
         return Err(WriteError::Invalid(format!("a need of kind `{}` cannot be changed by this version", needs[i].kind())));
     }
     Ok(i)
@@ -192,4 +278,47 @@ fn clean_text(text: &str) -> Result<String, WriteError> {
         return Err(WriteError::Invalid(format!("a need is one line of at most {MAX_TEXT} characters")));
     }
     Ok(text.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::{FAIL_RENAME, FAIL_ROLLBACK};
+    use crate::fixture;
+    use std::fs;
+
+    #[test]
+    fn a_new_supply_and_its_need_are_both_written_or_neither() {
+        // The library.yaml written to is there (tool-wall) or not (cable-tidy), and so is supplies.yaml.
+        for (project, supplies_there) in [("tool-wall", true), ("tool-wall", false), ("cable-tidy", true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let main = fixture::build(&fixture::shipped(), tmp.path()).unwrap().main_clone;
+            let dir = main.join("projects").join(project);
+            let files = [main.join(supplies::FILE), dir.join(groups::FILE)];
+            if !supplies_there {
+                fs::remove_file(&files[0]).unwrap();
+            }
+            let read = || files.each_ref().map(|f| fs::read(f).ok());
+            let was = read();
+            let base = groups::read(&dir).unwrap().revision().to_string();
+            let choice = SupplyChoice { name: Some("Magnets".into()), revision: Some(supplies::read(&main).revision), ..Default::default() };
+            let new = NewNeed { text: None, supply: Some(choice) };
+            let go = || add(&main, &dir, &base, &Target::Project, &new, &HashSet::new());
+
+            for i in 0..2 {
+                FAIL_RENAME.with(|f| f.set(Some(i)));
+                assert!(matches!(go(), Err(WriteError::Io(_))));
+                assert_eq!(read(), was, "{project}: rename {i} failed");
+            }
+            FAIL_ROLLBACK.with(|f| f.set(true));
+            let err = go().unwrap_err();
+            FAIL_RENAME.with(|f| f.set(None));
+            FAIL_ROLLBACK.with(|f| f.set(false));
+            let WriteError::Torn(t) = &err else { panic!("not torn: {err}") };
+            assert_eq!(t.written, files[0]);
+            let kept = t.kept.as_ref().unwrap();
+            assert!(fs::read_to_string(kept).unwrap().contains("kind: supply"), "the need's file is kept beside it");
+            assert_eq!(kept.parent(), Some(dir.as_path()));
+        }
+    }
 }

@@ -196,13 +196,13 @@ fn a_stale_or_wrong_need_write_is_refused_and_writes_nothing() {
 #[test]
 fn a_need_of_an_unknown_kind_is_listed_kept_whole_and_never_changed() {
     let lib = Lib::new();
-    let yaml = "version: 1\nneeds:\n  - {id: n1, kind: supply, text: 'ASA, black', supply: s9, later: [1, 2]}\n  - {id: n2, text: By hand}\ngroups:\n  - {id: g1, name: Clips, kind: part, needs: }\n";
+    let yaml = "version: 1\nneeds:\n  - {id: n1, kind: later, text: 'ASA, black', supply: s9, later: [1, 2]}\n  - {id: n2, text: By hand}\ngroups:\n  - {id: g1, name: Clips, kind: part, needs: }\n";
     fs::write(lib.file("cable-tidy"), yaml).unwrap();
     let p = lib.project("cable-tidy");
     assert_eq!(p["tree"]["error"], Value::Null, "a bare `needs:` is an empty list");
     assert_eq!(
         p["tree"]["needs"],
-        json!([{ "id": "n1", "kind": "supply", "text": "ASA, black", "done": false }, { "id": "n2", "kind": "other", "text": "By hand", "done": false }])
+        json!([{ "id": "n1", "kind": "later", "text": "ASA, black", "done": false }, { "id": "n2", "kind": "other", "text": "By hand", "done": false }])
     );
     assert_eq!(lib.need("PATCH", "cable-tidy", "n1", json!({ "done": true })).0, 422);
     assert_eq!(lib.need("DELETE", "cable-tidy", "n1", json!({})).0, 422);

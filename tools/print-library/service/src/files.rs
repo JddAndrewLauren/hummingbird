@@ -14,6 +14,16 @@
 //! - [`create`] makes a new file inside a new folder, and refuses when the
 //!   folder already exists, so it never writes into anything already there.
 //!
+//! - [`write_all`] writes two files, **both or neither** (a move across
+//!   projects, #930; a supply and the need naming it, #954): each new text
+//!   goes to a temporary file beside its target and is flushed, and only
+//!   then is each renamed over its target. If the second rename fails, the
+//!   first file is put back as it was (its old bytes, or no file if there
+//!   was none). If that fails too, the write is reported as [`Torn`], naming
+//!   the file that holds it, and the other file's new text is kept beside it
+//!   to recover by hand. Nothing covers the machine stopping between the two
+//!   renames.
+//!
 //! The server answers one request at a time, so two of its own writes never
 //! interleave between the check and the rename; an editor saving in that
 //! window of a few microseconds is the one race left, and its save wins.
@@ -21,7 +31,7 @@
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The revision of a file's bytes: FNV-1a over them, and their length,
@@ -110,6 +120,133 @@ pub fn create(dir: &Path, name: &str, text: &str) -> Result<Text, WriteError> {
         return Err(e.into());
     }
     Ok(Text { text: text.to_string(), revision: revision(text.as_bytes()) })
+}
+
+/// One file to write: where, the new text, and the bytes it held when it
+/// was read and checked (`None`: there was no file).
+pub(crate) struct Pending {
+    pub path: PathBuf,
+    pub text: String,
+    pub original: Option<Vec<u8>>,
+}
+
+/// A change checked and worked out, not written yet.
+pub(crate) struct Prepared<T> {
+    pub made: T,
+    pub text: String,
+    pub original: Option<Vec<u8>>,
+}
+
+impl<T> Prepared<T> {
+    /// What it made, the revision its text will have, and the write itself.
+    pub fn at(self, path: PathBuf) -> (T, String, Pending) {
+        (self.made, revision(self.text.as_bytes()), Pending { path, text: self.text, original: self.original })
+    }
+}
+
+/// Two files half written, and not undone.
+#[derive(Debug)]
+pub struct Torn {
+    /// The file that holds the change.
+    pub written: PathBuf,
+    /// The other file's new text, left beside it to recover by hand.
+    pub kept: Option<PathBuf>,
+    pub cause: io::Error,
+    pub rollback: io::Error,
+}
+
+impl fmt::Display for Torn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "it failed half way ({}) and could not be undone ({}): {} already holds it", self.cause, self.rollback, self.written.display())?;
+        match &self.kept {
+            Some(k) => write!(f, "; the other file's new text is kept at {} to recover by hand", k.display()),
+            None => write!(f, "; the other file was not written"),
+        }
+    }
+}
+
+/// Why [`write_all`] did not write.
+#[derive(Debug)]
+pub(crate) enum BothError {
+    /// Every file is as it was.
+    Io(io::Error),
+    Torn(Torn),
+}
+
+impl From<io::Error> for BothError {
+    fn from(e: io::Error) -> Self {
+        BothError::Io(e)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: fail the rename of the write at this index.
+    pub(crate) static FAIL_RENAME: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Tests only: fail putting files back after a failed rename.
+    pub(crate) static FAIL_ROLLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Writes `bytes` to a hidden temporary file beside `path`, flushed.
+fn stage(path: &Path, bytes: &[u8]) -> io::Result<tempfile::NamedTempFile> {
+    let dir = path.parent().ok_or_else(|| io::Error::other("no folder to write in"))?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let mut tmp = tempfile::Builder::new().prefix(&format!(".{name}.")).tempfile_in(dir)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    Ok(tmp)
+}
+
+/// Writes every file or none (see the module header), in order.
+pub(crate) fn write_all(writes: &[Pending]) -> Result<(), BothError> {
+    let staged = writes.iter().map(|w| stage(&w.path, w.text.as_bytes())).collect::<io::Result<Vec<_>>>()?;
+    for (i, tmp) in staged.into_iter().enumerate() {
+        #[cfg(test)]
+        let tmp = if FAIL_RENAME.with(|f| f.get()) == Some(i) {
+            return Err(undo(writes, i, io::Error::other("injected failure"), tmp));
+        } else {
+            tmp
+        };
+        if let Err(e) = tmp.persist(&writes[i].path) {
+            return Err(undo(writes, i, e.error, e.file));
+        }
+    }
+    Ok(())
+}
+
+/// After the rename of `writes[failed]` failed with `cause`: puts back the
+/// files renamed before it. If that fails too, keeps the unwritten `staged`
+/// file on disk, so its records can be recovered by hand.
+fn undo(writes: &[Pending], failed: usize, cause: io::Error, staged: tempfile::NamedTempFile) -> BothError {
+    match rollback(&writes[..failed]) {
+        Ok(()) => BothError::Io(cause),
+        Err((written, rollback)) => {
+            let kept = staged.keep().ok().map(|(_, path)| path);
+            BothError::Torn(Torn { written, kept, cause, rollback })
+        }
+    }
+}
+
+/// Puts back files already renamed over, as they were before. The first
+/// that cannot be put back is answered, with why.
+fn rollback(done: &[Pending]) -> Result<(), (PathBuf, io::Error)> {
+    let mut failed = None;
+    for w in done {
+        let put = || -> io::Result<()> {
+            #[cfg(test)]
+            if FAIL_ROLLBACK.with(|f| f.get()) {
+                return Err(io::Error::other("injected rollback failure"));
+            }
+            match &w.original {
+                None => fs::remove_file(&w.path),
+                Some(bytes) => stage(&w.path, bytes)?.persist(&w.path).map(|_| ()).map_err(|e| e.error),
+            }
+        };
+        if let Err(e) = put() {
+            failed.get_or_insert((w.path.clone(), e));
+        }
+    }
+    failed.map_or(Ok(()), Err)
 }
 
 /// Writes `bytes` beside `path` and renames the copy over it.
