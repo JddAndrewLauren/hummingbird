@@ -448,7 +448,7 @@ the picture, title, designer, license and print profile a 3MF carries.
   `models/downloaded/<name>/` in the synced model folder, and a `README.md`
   saying where it came from to the same path in the main clone, for the
   commit button to commit. The name comes from the title and never collides
-  with an existing folder. Only once the copy has been read back and the
+  with an existing folder, here or in another checkout. Only once the copy has been read back and the
   README written does the file leave the inbox.
 - The chevron opens what can be said first: another title, the link to its
   public page, and a project, which files it under

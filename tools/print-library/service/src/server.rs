@@ -156,6 +156,8 @@ pub const KEEPALIVE: Duration = Duration::from_secs(15);
 #[derive(Debug, Clone)]
 pub struct Site {
     pub main_clone: PathBuf,
+    /// Holds the notebook's other checkouts, whose model names Keep avoids.
+    pub checkouts: PathBuf,
     pub models: PathBuf,
     /// The built page: `page/dist`.
     pub page: PathBuf,
@@ -852,7 +854,7 @@ fn inbox_route(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         },
         ("POST", "/keep") => match body_of::<inbox::Keep>(body) {
             Err(reply) => reply,
-            Ok(keep) => match inbox::keep(folder, &site.main_clone, &site.models, &keep) {
+            Ok(keep) => match inbox::keep(folder, &site.main_clone, &site.checkouts, &site.models, &keep) {
                 Ok(kept) => Reply::json(201, json!(kept)),
                 Err(e) => refused(e),
             },

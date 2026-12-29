@@ -5,8 +5,10 @@
 use std::fs;
 use std::path::PathBuf;
 
+use print_library::config::Config;
 use print_library::files::revision;
 use print_library::fixture;
+use print_library::gather::{gather, Mode};
 use print_library::server::{handle_with_body, Reply, Site};
 use serde_json::{json, Value};
 
@@ -25,7 +27,7 @@ impl Fx {
         let dir = tempfile::tempdir().unwrap();
         let built = fixture::build(&fixture::shipped(), dir.path()).unwrap();
         let inbox = built.inbox.clone();
-        let site = Site { main_clone: built.main_clone, models: built.models, page: dir.path().join("no-page"), port: 4926, template: built.project_template, ledger: built.ledger, inbox: Some(built.inbox) };
+        let site = Site { main_clone: built.main_clone, checkouts: built.checkouts, models: built.models, page: dir.path().join("no-page"), port: 4926, template: built.project_template, ledger: built.ledger, inbox: Some(built.inbox) };
         Fx { _dir: dir, site, inbox }
     }
 
@@ -227,6 +229,24 @@ fn skip_sets_a_download_and_its_copies_aside() {
     aside.sort();
     assert_eq!(aside, ["120mm+fan+grille (1).3mf", "120mm+fan+grille (2).3mf", "120mm+fan+grille.3mf"]);
     assert_eq!(fs::read_to_string(fx.inbox.join("skipped").join(GRILLE)).unwrap(), "an earlier one");
+}
+
+#[test]
+fn keep_avoids_a_name_waiting_in_another_checkout() {
+    let fx = Fx::new();
+    let download = fs::read(fx.inbox.join("bag_clip.stl")).unwrap();
+    let other = fx.site.checkouts.join("other");
+    fs::create_dir_all(other.join(".git")).unwrap();
+    fs::create_dir_all(other.join("models/downloaded/bag-clip")).unwrap();
+    fs::write(other.join("models/downloaded/bag-clip/bag-clip.stl"), "a newer model, not gathered yet").unwrap();
+
+    let kept = json_of(&fx.keep("bag_clip.stl", json!({})));
+    assert_eq!(kept["model"], "models/downloaded/bag-clip-2/bag-clip-2");
+    assert!(!fx.inbox.join("bag_clip.stl").exists() && !fx.inbox.join("skipped").exists());
+
+    let config = Config { main_clone: fx.site.main_clone.clone(), checkouts: fx.site.checkouts.clone(), models: fx.site.models.clone(), port: None, project_template: None, inbox: None };
+    gather(&config, Mode::Copy).unwrap();
+    assert_eq!(fs::read(fx.site.models.join("models/downloaded/bag-clip-2/bag-clip-2.stl")).unwrap(), download);
 }
 
 #[test]

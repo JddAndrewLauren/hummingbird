@@ -26,12 +26,14 @@
 //!
 //! **Keep** makes a new folder, `models/downloaded/<name>/` or
 //! `projects/<id>/models/<name>/`, never an existing one (a second gets
-//! `<name>-2`). The file goes in the synced model folder, is read back and
+//! `<name>-2`), nor a name any other checkout uses there. The file goes in the synced model folder, is read back and
 //! compared; then a `README.md` recording where it came from goes in the
 //! main clone; only then does the file leave the inbox, with its copies. Any
 //! failure before that leaves the inbox as it was and nothing new behind.
 //! **Skip** moves the file and its copies to [`SKIPPED`] inside the inbox,
-//! which is never listed. Nothing here deletes the only copy of anything.
+//! which is never listed. Keep takes its files out of the inbox the same way
+//! before deleting them, so one the sync replaced meanwhile is seen and put
+//! back. Nothing here deletes the only copy of anything.
 //!
 //! Both name the item's `revision`, so a file replaced since the page drew
 //! it is refused, not filed under another's name.
@@ -47,6 +49,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use crate::files::{self, revision, WriteError};
+use crate::gather;
 use crate::models::is_model;
 use crate::new_project::{is_date, slug, taken};
 use crate::scan::{self, PROJECTS_DIR};
@@ -221,7 +224,7 @@ pub fn list(inbox: &Path, models: &Path) -> io::Result<Inbox> {
 }
 
 /// Files `req` into the library. See the module header.
-pub fn keep(inbox: &Path, main_clone: &Path, models: &Path, req: &Keep) -> Result<Kept, InboxError> {
+pub fn keep(inbox: &Path, main_clone: &Path, checkouts: &Path, models: &Path, req: &Keep) -> Result<Kept, InboxError> {
     let invalid = |why: &str| InboxError::Invalid(why.to_string());
     if !is_date(&req.date) {
         return Err(invalid("`date` is not a YYYY-MM-DD date"));
@@ -264,11 +267,15 @@ pub fn keep(inbox: &Path, main_clone: &Path, models: &Path, req: &Keep) -> Resul
             return Err(InboxError::Invalid(format!("{parent} leads outside the library")));
         }
     }
+    // A name another checkout uses is taken too, even before gather has copied
+    // it: gather would put that model, if newer, in this one's place.
+    let others = gather::checkouts(main_clone, checkouts).map_err(|e| io::Error::other(e.to_string()))?;
+    let others: Vec<PathBuf> = others.into_iter().map(|c| c.root.join(&parent)).collect();
     let mut n = 1;
     let (name, folder) = loop {
         let name = if n == 1 { base.clone() } else { format!("{base}-{n}") };
         n += 1;
-        if taken(&here, &name) || taken(&synced, &name) {
+        if taken(&here, &name) || taken(&synced, &name) || others.iter().any(|dir| taken(dir, &name)) {
             continue;
         }
         let folder = synced.join(&name);
@@ -295,9 +302,14 @@ pub fn keep(inbox: &Path, main_clone: &Path, models: &Path, req: &Keep) -> Resul
 
     // It is filed: from here on nothing may answer that it was not.
     let left = match same_bytes(inbox, &req.file, &bytes) {
-        Ok(names) => names.into_iter().filter(|name| fs::remove_file(path_in(inbox, name)).is_err()).collect(),
+        Ok(names) => names
+            .into_iter()
+            .filter(|name| set_aside(inbox, name, &bytes).and_then(|aside| aside.map_or(Ok(()), fs::remove_file)).is_err())
+            .collect(),
         Err(_) => vec![req.file.clone()],
     };
+    // Only when nothing skipped is in it.
+    let _ = fs::remove_dir(inbox.join(SKIPPED));
     Ok(Kept { model: format!("{parent}/{name}/{name}"), readme: format!("{parent}/{name}/README.md"), left })
 }
 
@@ -307,21 +319,44 @@ pub fn skip(inbox: &Path, file: &str, base: &str) -> Result<(), InboxError> {
     if revision(&bytes) != base {
         return Err(InboxError::Changed);
     }
-    let aside = inbox.join(SKIPPED);
-    fs::create_dir_all(&aside)?;
     for name in same_bytes(inbox, file, &bytes)? {
-        let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
-        let mut to = name.clone();
-        let mut n = 2;
-        // The disk is asked too: it may treat two spellings of an accented
-        // name as one file, and a rename would replace it.
-        while taken(&aside, &to) || fs::symlink_metadata(aside.join(&to)).is_ok() {
-            to = format!("{stem} ({n}).{ext}");
-            n += 1;
+        if set_aside(inbox, &name, &bytes)?.is_none() && name == file {
+            return Err(InboxError::Changed);
         }
-        fs::rename(path_in(inbox, &name), aside.join(to))?;
     }
     Ok(())
+}
+
+/// Moves `name` into [`SKIPPED`] and says where it went. The sync may put
+/// another file under the name at any moment, so what was moved is read
+/// after the move, once a new file under the old name can no longer reach it:
+/// anything but `bytes` goes back to the inbox, and the answer is `None`.
+fn set_aside(inbox: &Path, name: &str, bytes: &[u8]) -> io::Result<Option<PathBuf>> {
+    let aside = inbox.join(SKIPPED);
+    fs::create_dir_all(&aside)?;
+    let to = free(&aside, name);
+    fs::rename(path_in(inbox, name), &to)?;
+    match fs::read(&to) {
+        Ok(moved) if moved == bytes => Ok(Some(to)),
+        read => {
+            fs::rename(&to, free(inbox, name))?;
+            read.map(|_| None)
+        }
+    }
+}
+
+/// `name` in `dir`, or `name (2)` and so on when that is taken. The disk is
+/// asked too: it may treat two spellings of an accented name as one file, and
+/// a rename would replace it.
+fn free(dir: &Path, name: &str) -> PathBuf {
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    let mut to = name.to_string();
+    let mut n = 2;
+    while taken(dir, &to) || fs::symlink_metadata(dir.join(&to)).is_ok() {
+        to = format!("{stem} ({n}).{ext}");
+        n += 1;
+    }
+    dir.join(to)
 }
 
 /// The path of a file waiting in the inbox; only a name [`list`] would give.
@@ -645,6 +680,19 @@ mod tests {
         let text = readme(&about, "clip.3mf", "clip.3mf", "2026-12-17", None);
         assert!(text.contains(r"# Clip !\[x\](https://example.invalid/p.png)"), "{text}");
         assert!(text.contains(r"\<b\>\`A\`"), "{text}");
+    }
+
+    #[test]
+    fn a_file_replaced_meanwhile_goes_back_to_the_inbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("clip.stl");
+        fs::write(&clip, "the new one").unwrap();
+        assert_eq!(set_aside(dir.path(), "clip.stl", b"the kept one").unwrap(), None);
+        assert_eq!(fs::read_to_string(&clip).unwrap(), "the new one");
+        assert_eq!(fs::read_dir(dir.path().join(SKIPPED)).unwrap().count(), 0);
+        // The one that was meant does move.
+        let aside = set_aside(dir.path(), "clip.stl", b"the new one").unwrap().unwrap();
+        assert!(!clip.exists() && aside == dir.path().join(SKIPPED).join("clip.stl") && aside.exists());
     }
 
     #[test]
