@@ -2,12 +2,14 @@
 // zoom, its size in millimetres, "Add to queue" (#933), its files (size
 // and age) as download links through the file route, and the project's sources beside it, those in the
 // model's own folder first. Escape, the close button or a click on the
-// scrim closes it; the page beneath never moved. Since #932 `actions` (the
+// scrim closes it; the page beneath never moved. A model with no STL shows
+// the picture its 3MF carries, if any. Since #932 `actions` (the
 // model's star and archive, and since #930 its Move) sit beside its name.
 import { Box, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ago, bytes, dims } from "./format";
-import { fileUrl, formatList, type Model, type Project } from "./library";
+import { fileUrl, formatList, pictureUrl, type Model, type Project } from "./library";
+import { Picture } from "./Picture";
 import { mountViewer, type Size } from "./preview";
 import { QueueButton } from "./QueueButton";
 
@@ -43,6 +45,13 @@ export function Viewer({ model, project, now, onClose, actions }: ViewerProps) {
     ? [...project.sources].sort((a, b) => Number(dirOf(b.path) === model.folder) - Number(dirOf(a.path) === model.folder))
     : [];
 
+  const picture = pictureUrl(model);
+  const none = (
+    <div>
+      <Box size={28} aria-hidden />
+      <p className="hb-meta">{formatList(model)} only — previews are drawn from STL</p>
+    </div>
+  );
   return (
     <div className="scrim" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label={model.name}>
@@ -59,12 +68,7 @@ export function Viewer({ model, project, now, onClose, actions }: ViewerProps) {
               )}
             </>
           ) : (
-            <div className="nopreview">
-              <div>
-                <Box size={28} aria-hidden />
-                <p className="hb-meta">{formatList(model)} only — previews are drawn from STL</p>
-              </div>
-            </div>
+            <div className="nopreview">{picture ? <Picture src={picture} fallback={none} /> : none}</div>
           )}
         </div>
         <aside className="aside">

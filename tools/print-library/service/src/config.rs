@@ -9,11 +9,15 @@
 //! models = "/Users/someone/Synced/notebook-models"  # the synced model folder
 //! port = 4925                                        # optional; the page's slice uses it
 //! project_template = "templates/project.md"          # optional; New's template (#931)
+//! inbox = "/Users/someone/Synced/notebook-inbox"     # optional; where downloads wait
 //! ```
 //!
 //! `project_template` is repo-relative to the main clone: the notebook's own
 //! project template, read when New makes a project (`crate::new_project`).
 //! Without it, New refuses and says so.
+//!
+//! `inbox` is the folder downloaded models wait in (`crate::inbox`). Without
+//! it the page shows no inbox.
 //!
 //! It is read from `--config <path>`, else `$PRINT_LIBRARY_CONFIG`, else
 //! `~/.config/print-library/config.toml`. Every path is checked when the
@@ -44,6 +48,9 @@ pub struct Config {
     /// (#931). Checked when New uses it, not here.
     #[serde(default)]
     pub project_template: Option<String>,
+    /// The download inbox (`crate::inbox`).
+    #[serde(default)]
+    pub inbox: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -54,7 +61,8 @@ pub enum ConfigError {
     Parse { path: PathBuf, reason: String },
     /// A configured path does not exist or cannot be read.
     Path { key: &'static str, path: PathBuf, reason: String },
-    /// Two configured paths overlap, so a copy could write inside a checkout.
+    /// Two configured paths overlap, so a copy could write inside a checkout,
+    /// or a waiting download could count as kept.
     Overlap { key: &'static str, path: PathBuf, inside_key: &'static str, inside: PathBuf },
     /// No `--config`, no `$PRINT_LIBRARY_CONFIG` and no `$HOME`.
     NoLocation,
@@ -74,7 +82,7 @@ impl fmt::Display for ConfigError {
             }
             ConfigError::Overlap { key, path, inside_key, inside } => write!(
                 f,
-                "config `{key}` = {} overlaps `{inside_key}` = {}; the synced model folder must sit outside every checkout",
+                "config `{key}` = {} overlaps `{inside_key}` = {}; the synced model folder and the inbox must sit outside every checkout and each other",
                 path.display(),
                 inside.display()
             ),
@@ -117,7 +125,8 @@ impl Config {
     }
 
     /// Checks that every path is a readable folder, and that the synced model
-    /// folder neither sits inside a checkout nor holds one. Returns the config
+    /// folder neither sits inside a checkout nor holds one, nor the inbox any
+    /// of them. Returns the config
     /// with each path made canonical.
     pub fn check(self) -> Result<Config, ConfigError> {
         let main_clone = readable_dir("main_clone", &self.main_clone)?;
@@ -133,7 +142,15 @@ impl Config {
                 });
             }
         }
-        Ok(Config { main_clone, checkouts, models, port: self.port, project_template: self.project_template })
+        let inbox = self.inbox.as_deref().map(|p| readable_dir("inbox", p)).transpose()?;
+        if let Some(inbox) = &inbox {
+            for (key, other) in [("main_clone", &main_clone), ("checkouts", &checkouts), ("models", &models)] {
+                if inbox.starts_with(other) || other.starts_with(inbox) {
+                    return Err(ConfigError::Overlap { key: "inbox", path: inbox.clone(), inside_key: key, inside: other.clone() });
+                }
+            }
+        }
+        Ok(Config { main_clone, checkouts, models, port: self.port, project_template: self.project_template, inbox })
     }
 }
 

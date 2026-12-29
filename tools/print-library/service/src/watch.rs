@@ -1,8 +1,8 @@
 //! The file watcher and the change notices it pushes to open pages (#935).
 //!
-//! `serve` watches two folders, recursively: the notebook's **main clone**
-//! and the **synced model folder**. Every change the OS reports there is
-//! filtered by [`relevant`], and a run of relevant changes becomes **one
+//! `serve` watches these folders, recursively: the notebook's **main clone**,
+//! the **synced model folder** and, when one is configured, the **inbox**.
+//! Every change the OS reports there is filtered by [`relevant`], and a run of relevant changes becomes **one
 //! notice** ([`Coalescer`]): a checkout or a gather run that touches hundreds
 //! of files redraws an open page once, not hundreds of times.
 //!
@@ -12,7 +12,7 @@
 //! pages through the [`Hub`], which `server` streams to each open page as
 //! server-sent events on `GET /api/events`.
 //!
-//! **What counts.** Anything in either folder (a write-up, a `library.yaml`,
+//! **What counts.** Anything in any of them (a write-up, a `library.yaml`,
 //! the queue file, a note, a source, a model file arriving or leaving),
 //! except:
 //!

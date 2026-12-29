@@ -10,6 +10,8 @@
 //! - `models/`: the synced model folder, copied with each file's
 //!   modification time set from `history.toml`;
 //! - `notebook/queue.yaml` (#933): the print queue, committed last;
+//! - `inbox/`: the download inbox, with an invented 3MF waiting twice, an
+//!   STL, a file the library already holds and a zip;
 //! - `history.toml`: those dates, chosen so each of the page's three orders
 //!   puts a different project first (its own header says which).
 //!
@@ -46,6 +48,8 @@ pub struct Built {
     pub project_template: Option<String>,
     /// The commit's ledger (#934), beside the config, outside the notebook.
     pub ledger: PathBuf,
+    /// The download inbox.
+    pub inbox: PathBuf,
 }
 
 /// Where the fixture notebook keeps its invented project template (#931).
@@ -98,8 +102,10 @@ pub fn build(source: &Path, dest: &Path) -> Result<Built, FixtureError> {
     let main_clone = dest.join("notebook");
     let checkouts = dest.join("checkouts");
     let models = dest.join("models");
+    let inbox = dest.join("inbox");
     copy_tree(&source.join("notebook"), &main_clone)?;
     copy_tree(&source.join("models"), &models)?;
+    copy_tree(&source.join("inbox"), &inbox)?;
     fs::create_dir_all(&checkouts).map_err(io_err("creating checkouts"))?;
 
     // Every project folder must have a date, so the orders are deterministic.
@@ -149,10 +155,11 @@ pub fn build(source: &Path, dest: &Path) -> Result<Built, FixtureError> {
     let config = dest.join("config.toml");
     let project_template = main_clone.join(TEMPLATE).is_file().then(|| TEMPLATE.to_string());
     let mut body = format!(
-        "# Written by the fixture builder (src/fixture.rs); a throwaway copy.\nmain_clone = {:?}\ncheckouts = {:?}\nmodels = {:?}\n",
+        "# Written by the fixture builder (src/fixture.rs); a throwaway copy.\nmain_clone = {:?}\ncheckouts = {:?}\nmodels = {:?}\ninbox = {:?}\n",
         main_clone.display().to_string(),
         checkouts.display().to_string(),
-        models.display().to_string()
+        models.display().to_string(),
+        inbox.display().to_string()
     );
     if let Some(t) = &project_template {
         body.push_str(&format!("project_template = {t:?}\n"));
@@ -164,7 +171,7 @@ pub fn build(source: &Path, dest: &Path) -> Result<Built, FixtureError> {
         git(&main_clone, &["config", "--local", key, value], None)?;
     }
     let ledger = dest.join(crate::commit::LEDGER_FILE);
-    Ok(Built { main_clone, checkouts, models, config, project_template, ledger })
+    Ok(Built { main_clone, checkouts, models, config, project_template, ledger, inbox })
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), FixtureError> {

@@ -1,6 +1,7 @@
 //! The loopback server: the scan route, the file route, the doc route, the
 //! change stream and the built page (#926, #927, #928, #935), the group
-//! writes (#929), the write-up writes (#931) and the commit (#934).
+//! writes (#929), the write-up writes (#931), the commit (#934) and the
+//! download inbox.
 //!
 //! **Loopback only** (plan #924's inherited rules, from this slice on):
 //!
@@ -14,7 +15,8 @@
 //! It writes each project's `library.yaml` (#929, #930, #932), the notebook's
 //! `queue.yaml` (#933) and markdown in the main clone (#931): a write-up's
 //! fields, a write-up's or a note's whole text, and a new project's
-//! write-up. Every write obeys the safe-write rule (`crate::groups`,
+//! write-up. Keeping a download (`crate::inbox`) also writes one model file
+//! to the synced folder and its README to the main clone. Every write obeys the safe-write rule (`crate::groups`,
 //! `crate::queue`, `crate::files`). It holds no
 //! hummingbird token and never calls the authority.
 //!
@@ -26,7 +28,7 @@
 //!   `<path>` being its repo-relative path, percent-encoded (#927). Read-only
 //!   (any other method is 405) and confined to that folder, see [`model_file`].
 //! - `GET /api/events`: the change stream (#935), server-sent events. Each
-//!   run of changes in the main clone or the synced model folder is one
+//!   run of changes in the main clone, the synced model folder or the inbox is one
 //!   `change` event whose data is its sequence number (`crate::watch` says
 //!   what counts); a `: keep` comment every [`KEEPALIVE`] finds pages that
 //!   went away. The page answers an event by refetching `/api/projects`.
@@ -103,6 +105,18 @@
 //!   rebase is in progress, `HEAD` is detached, or a named file changed
 //!   since; 422 for a wrong request; 500 when git refuses. It never
 //!   pushes, stashes or changes branch.
+//! - The inbox (`crate::inbox`), 404 when the config names none except where
+//!   said:
+//!   - `GET /api/inbox`: `{"items", "others"}`, or `null` with no inbox;
+//!   - `GET /api/inbox/picture/<file>`: the picture a waiting 3MF carries;
+//!   - `POST /api/inbox/keep` `{file, revision, date, title?, source?,
+//!     project?}`: files it, answering 201 `{"model", "readme", "left"}`;
+//!   - `POST /api/inbox/skip` `{file, revision}`: sets it aside, 200.
+//!
+//!   409 when the file is gone or changed since the page drew it, 422 when
+//!   it cannot be filed; nothing is done either way.
+//! - `GET /api/picture/<path>`: the picture a 3MF in the synced model folder
+//!   carries, confined like the file route; 404 when it has none.
 //! - anything else under `/api/`: 404.
 //! - every other `GET`: a file from the built page (`page/dist`), `/` being
 //!   `index.html`. 503 when the page has not been built.
@@ -126,6 +140,7 @@ use serde_json::json;
 
 use crate::edit::{self, Field};
 use crate::files::{self, WriteError};
+use crate::inbox::{self, InboxError};
 use crate::new_project::{self, NewError};
 use crate::{groups, moves, queue, scan};
 use crate::watch::{self, Hub};
@@ -152,6 +167,8 @@ pub struct Site {
     /// The ledger of files the page wrote since the last commit (#934): a
     /// file outside the notebook (`crate::commit`).
     pub ledger: PathBuf,
+    /// Where downloads wait (`crate::inbox`); `None` and the page shows none.
+    pub inbox: Option<PathBuf>,
 }
 
 /// The default page folder: `page/dist` beside the service crate, which is
@@ -232,6 +249,14 @@ pub fn handle_with_body(site: &Site, method: &str, url: &str, host: Option<&str>
         if let Some(dir) = made.as_ref().and_then(|v| v["path"].as_str()) {
             let id = dir.rsplit('/').next().unwrap_or(dir);
             changes.push((format!("{dir}/README.md"), format!("Started the project {id}"), None));
+        }
+    }
+    if path == "/api/inbox/keep" {
+        // Keep names its folder only in its answer, too.
+        let kept = serde_json::from_slice::<serde_json::Value>(&reply.body).ok();
+        if let Some(readme) = kept.as_ref().and_then(|v| v["readme"].as_str()) {
+            let name = readme.rsplit('/').nth(1).unwrap_or(readme);
+            changes.push((readme.to_string(), format!("Kept the download {name}"), None));
         }
     }
     for (rel, what, before) in changes {
@@ -361,6 +386,18 @@ fn route(site: &Site, method: &str, path: &str, body: &[u8]) -> Reply {
             return Reply::text(405, "method not allowed: model files are read-only here");
         }
         return model_file(&site.models, rel);
+    }
+    if let Some(rel) = path.strip_prefix("/api/picture/") {
+        if method != "GET" && method != "HEAD" {
+            return Reply::text(405, "method not allowed");
+        }
+        return match model_path(&site.models, rel) {
+            Ok(path) => picture(&path),
+            Err(reply) => reply,
+        };
+    }
+    if let Some(rest) = path.strip_prefix("/api/inbox").filter(|r| r.is_empty() || r.starts_with('/')) {
+        return inbox_route(site, method, rest, body);
     }
     if let Some(rel) = path.strip_prefix("/api/doc/") {
         if method != "GET" && method != "HEAD" {
@@ -744,30 +781,97 @@ fn queue_route(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
 ///
 /// A path that passes and names nothing is 404. Nothing here writes.
 fn model_file(models: &Path, encoded: &str) -> Reply {
+    let target = match model_path(models, encoded) {
+        Ok(path) => path,
+        Err(reply) => return reply,
+    };
+    match fs::read(&target) {
+        Ok(body) => {
+            let stl = encoded.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("stl"));
+            Reply { status: 200, content_type: if stl { "model/stl" } else { "application/octet-stream" }, body }
+        }
+        Err(_) => Reply::text(404, "not found"),
+    }
+}
+
+/// The file [`model_file`]'s rules let `encoded` name.
+fn model_path(models: &Path, encoded: &str) -> Result<PathBuf, Reply> {
     const REFUSED: &str = "refused: the file route serves model files inside the synced model folder only";
-    let Some(rel) = percent_decode(encoded) else { return Reply::text(403, REFUSED) };
+    let Some(rel) = percent_decode(encoded) else { return Err(Reply::text(403, REFUSED)) };
     let rel_path = Path::new(&rel);
     let plain = !rel.is_empty()
         && !rel.contains('\0')
         && rel_path.components().all(|c| matches!(c, Component::Normal(_)));
     let name = rel_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if !plain || !crate::models::is_model(name) {
-        return Reply::text(403, REFUSED);
+        return Err(Reply::text(403, REFUSED));
     }
-    let Ok(root) = fs::canonicalize(models) else { return Reply::text(404, "not found") };
-    let Ok(target) = fs::canonicalize(models.join(rel_path)) else { return Reply::text(404, "not found") };
+    let Ok(root) = fs::canonicalize(models) else { return Err(Reply::text(404, "not found")) };
+    let Ok(target) = fs::canonicalize(models.join(rel_path)) else { return Err(Reply::text(404, "not found")) };
     if !target.starts_with(&root) {
-        return Reply::text(403, REFUSED);
+        return Err(Reply::text(403, REFUSED));
     }
     if !target.is_file() {
-        return Reply::text(404, "not found");
+        return Err(Reply::text(404, "not found"));
     }
-    match fs::read(&target) {
-        Ok(body) => {
-            let stl = name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case("stl"));
-            Reply { status: 200, content_type: if stl { "model/stl" } else { "application/octet-stream" }, body }
-        }
-        Err(_) => Reply::text(404, "not found"),
+    Ok(target)
+}
+
+/// The picture in the 3MF at `path`.
+fn picture(path: &Path) -> Reply {
+    match inbox::picture(path) {
+        Some((content_type, body)) => Reply { status: 200, content_type, body },
+        None => Reply::text(404, "no picture in that file"),
+    }
+}
+
+/// The inbox's routes, `rest` being the path after `/api/inbox`.
+fn inbox_route(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Skip {
+        file: String,
+        revision: String,
+    }
+    let reads = matches!(method, "GET" | "HEAD");
+    let Some(folder) = &site.inbox else {
+        return if rest.is_empty() && reads { Reply::json(200, json!(null)) } else { Reply::text(404, "no inbox is configured") };
+    };
+    let refused = |e: InboxError| {
+        let status = match e {
+            InboxError::Gone | InboxError::Changed => 409,
+            InboxError::Invalid(_) => 422,
+            InboxError::Io(_) => 500,
+        };
+        Reply::text(status, &e.to_string())
+    };
+    match (method, rest) {
+        ("GET" | "HEAD", "") => match inbox::list(folder, &site.models) {
+            Ok(waiting) => Reply::json(200, json!(waiting)),
+            Err(e) => Reply::text(500, &format!("reading the inbox: {e}")),
+        },
+        ("POST", "/keep") => match body_of::<inbox::Keep>(body) {
+            Err(reply) => reply,
+            Ok(keep) => match inbox::keep(folder, &site.main_clone, &site.models, &keep) {
+                Ok(kept) => Reply::json(201, json!(kept)),
+                Err(e) => refused(e),
+            },
+        },
+        ("POST", "/skip") => match body_of::<Skip>(body) {
+            Err(reply) => reply,
+            Ok(s) => match inbox::skip(folder, &s.file, &s.revision) {
+                Ok(()) => Reply::json(200, json!({})),
+                Err(e) => refused(e),
+            },
+        },
+        (_, "" | "/keep" | "/skip") => Reply::text(405, "method not allowed"),
+        _ => match rest.strip_prefix("/picture/").filter(|_| reads).and_then(percent_decode) {
+            Some(file) => match inbox::waiting(folder, &file) {
+                Ok(path) => picture(&path),
+                Err(_) => Reply::text(404, "not found"),
+            },
+            None => Reply::text(404, "no such route"),
+        },
     }
 }
 
@@ -875,10 +979,11 @@ fn content_type(path: &Path) -> &'static str {
 }
 
 /// Serves `site` on `127.0.0.1:<port>` until the process ends, watching its
-/// main clone and synced model folder for the change stream.
+/// main clone, synced model folder and inbox for the change stream.
 pub fn serve(site: Site) -> io::Result<()> {
     let hub = Arc::new(Hub::default());
-    let _watch = watch::start(&[&site.main_clone, &site.models], Arc::clone(&hub)).map_err(io::Error::other)?;
+    let folders: Vec<&Path> = [&site.main_clone, &site.models].into_iter().chain(&site.inbox).map(PathBuf::as_path).collect();
+    let _watch = watch::start(&folders, Arc::clone(&hub)).map_err(io::Error::other)?;
     let server = tiny_http::Server::http(("127.0.0.1", site.port)).map_err(io::Error::other)?;
     println!("print-library: serving http://127.0.0.1:{}/", site.port);
     // One request at a time: a write's read, check and rename are never

@@ -6,6 +6,7 @@
 // left out unless the Archived chip shows them, dimmed.
 // Since #930 a loose model's card carries Move (`looseActsFor`), into a
 // project's group.
+// The download inbox (`InboxSection`) sits above it all when something waits.
 // Pure: it draws what it is given, so the tests render it without a server.
 import { Box } from "lucide-react";
 import type { ReactNode } from "react";
@@ -40,14 +41,17 @@ export interface ShelfProps {
   actsFor?: (p: Project) => ReactNode;
   /** A loose model's actions: Move into a project (#930). */
   looseActsFor?: (m: Model) => ReactNode;
+  /** The download inbox. */
+  inbox?: ReactNode;
 }
 
 const nothing = () => {};
 
-export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, actsFor, looseActsFor }: ShelfProps) {
+export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, actsFor, looseActsFor, inbox }: ShelfProps) {
   const shown = showArchived ? projects : projects.filter((p) => !p.tree.archived);
   return (
     <>
+      {inbox}
       <div className="order-bar" role="group" aria-label="Order">
         <span className="hb-meta">Order</span>
         {ORDERS.map((o) => (

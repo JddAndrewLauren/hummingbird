@@ -23,3 +23,5 @@ serde_yaml_ng = "0.10"
 # Watches the main clone and the synced model folder for the change stream
 # (#935).
 notify = "9"
+# Reads what a downloaded 3MF (a zip) says about itself, and its picture.
+zip = { version = "2", default-features = false, features = ["deflate"] }
