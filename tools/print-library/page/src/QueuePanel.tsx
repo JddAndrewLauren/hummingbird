@@ -6,6 +6,9 @@
 // through; "Clear printed" removes the printed rows. A row whose model file
 // is gone is kept and says so. While a row's write is in flight its
 // controls are disabled, so a second click cannot race the first.
+// Each row says how long it takes to print, its quantity included, and the
+// header how long everything left takes; `~` marks a time from stock
+// settings, not the file's own.
 // Pure: it draws what it is given; the folded groups are the caller's, so
 // they stay folded while the queue is written and redrawn.
 import { ChevronDown, ChevronRight, FileX2, Minus, Plus, X } from "lucide-react";
@@ -13,8 +16,8 @@ import { useState } from "react";
 import { KindIcon } from "./kinds";
 import type { Library, Model, Project } from "./library";
 import { StatusPill } from "./ProjectCard";
-import { leftToPrint, nextState, panelGroups, type PanelRow, type Queue, type State } from "./queue";
-import { count } from "./format";
+import { leftToPrint, nextState, panelGroups, timeLeft, type PanelRow, type Queue, type State } from "./queue";
+import { count, printTime } from "./format";
 import { Thumb } from "./Thumb";
 import type { Tree } from "./tree";
 
@@ -43,6 +46,7 @@ const plain = (e: React.MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey ||
 
 export function QueuePanel({ library, queue, trees, folded, onFold, onChange, onRemove, onClear, projectHref, onProject, onModel, notice = null }: QueuePanelProps) {
   const groups = panelGroups(library, trees, queue.rows);
+  const left = timeLeft(queue.rows);
   const link = (p: Project, group: string | null) => (e: React.MouseEvent) => {
     if (!plain(e)) return;
     e.preventDefault();
@@ -55,6 +59,11 @@ export function QueuePanel({ library, queue, trees, folded, onFold, onChange, on
         <span className="hb-meta">
           {`${leftToPrint(queue.rows)} to print · ${count(groups.length, "project")}`}
         </span>
+        {left.seconds > 0 && (
+          <span className="hb-meta" data-time-left>
+            {`${printTime(left.seconds, left.rough)} of printing${left.untimed ? ` · ${left.untimed} not timed` : ""}`}
+          </span>
+        )}
       </header>
       {notice && (
         <p className="notice" role="status">
@@ -113,6 +122,28 @@ export function QueuePanel({ library, queue, trees, folded, onFold, onChange, on
   );
 }
 
+const BASIS = {
+  sliced: "from the sliced file",
+  settings: "sliced with the file's own print settings",
+  defaults: "a rough guess: the file has no print settings, so it was sliced with stock ones (0.20 mm, PLA, supports where needed)",
+};
+
+/** The row's whole print time, its quantity included; how it was found is in its title. */
+function RowTime({ row: { time, qty } }: { row: PanelRow["row"] }) {
+  if (!time) return null;
+  const [text, title] =
+    time.state === "ready"
+      ? [printTime(time.seconds * qty, time.basis === "defaults"), `${qty > 1 ? `${printTime(time.seconds)} each, ` : ""}${BASIS[time.basis]}`]
+      : time.state === "pending"
+        ? ["timing…", "Slicing it to find the print time"]
+        : ["no time", time.why];
+  return (
+    <span className="hb-meta time" data-time={time.state} title={title}>
+      {text}
+    </span>
+  );
+}
+
 function QueueRow({ r, base, onChange, onRemove, onModel }: { r: PanelRow; base: string; onChange?: QueuePanelProps["onChange"]; onRemove?: QueuePanelProps["onRemove"]; onModel: (m: Model) => void }) {
   const { row, model, index } = r;
   const [busy, setBusy] = useState(false);
@@ -149,6 +180,7 @@ function QueueRow({ r, base, onChange, onRemove, onModel }: { r: PanelRow; base:
           <Plus size={13} aria-hidden />
         </button>
       </div>
+      <RowTime row={row} />
       <button type="button" className={`pill qs-${row.state}`} disabled={!change} onClick={() => change?.({ state: nextState(row.state) })} title="Queued, printing, printed">
         {row.state}
       </button>
