@@ -125,6 +125,27 @@ Both modes print the same report, then a closing `summary` line:
 
 Running it again straight after copies nothing.
 
+### By itself, while the app runs
+
+`serve`, and so the installed copy, gathers by itself: once at start, then
+about a second after a model file is made or changed in any checkout (at
+most five seconds while changes keep coming; a file still being written
+waits until it is whole). An open page then redraws. The
+rules above hold unchanged, so the command is only needed while the app is
+not running, or for its dry-run report. `demo` never gathers.
+
+- **Test pieces come too.** Every model file in a checkout is copied, and
+  stays after the checkout deletes it. Archive it on the page.
+- **Deleting a file from the synced folder alone does not stick** while a
+  checkout still holds it: the next gather copies it back.
+- **Write-ups are not gathered.** The page reads those from the main clone,
+  so a write-up changed in another checkout shows once it is merged and
+  pulled there.
+- Each file copied, and each new failure, is a line in the log (see
+  "Install"). One file that cannot be copied does not hold back the
+  others, and a failed gather is tried again until it works
+  (`service/src/autogather.rs`).
+
 ### The first real gather
 
 1. Write the config file above with the real paths.
@@ -336,7 +357,9 @@ model file, and never deletes or renames anything.
 `Origin` is not its own page (`service/src/server.rs`). Besides commits
 (#934), it writes three kinds of file in the notebook: each project's `library.yaml` and the
 notebook's `queue.yaml` (both below), and markdown (write-ups and notes,
-as above); model files are never written, moved or deleted.
+as above). Its page and routes never write, move or delete a model file; the
+automatic gather (above) is the one writer of model files, in the synced
+folder only, and it never deletes.
 
 The routes:
 

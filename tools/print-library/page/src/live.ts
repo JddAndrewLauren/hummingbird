@@ -27,29 +27,23 @@
 
 /** The part of `EventSource` this file uses, so tests can stand one in. */
 export interface ChangeSource {
-  addEventListener(type: "change" | "open" | "error", listener: () => void): void;
+  addEventListener(type: "change" | "open", listener: () => void): void;
   close(): void;
 }
 
 /**
- * Calls `onChange` for every change notice, and once more whenever the
- * stream comes back after dropping (a change may have been missed while it
- * was down). Returns the unsubscribe.
+ * Calls `onChange` for every change notice, and once whenever the
+ * stream opens: a change may have been missed between the page's first fetch
+ * and the first open, or while a dropped stream was down. Returns the
+ * unsubscribe.
  */
 export function watchChanges(
   onChange: () => void,
   open: (url: string) => ChangeSource = (url) => new EventSource(url),
 ): () => void {
   const source = open("/api/events");
-  let dropped = false;
   source.addEventListener("change", onChange);
-  source.addEventListener("error", () => {
-    dropped = true;
-  });
-  source.addEventListener("open", () => {
-    if (dropped) onChange();
-    dropped = false;
-  });
+  source.addEventListener("open", onChange);
   return () => source.close();
 }
 

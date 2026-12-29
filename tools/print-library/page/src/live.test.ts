@@ -36,8 +36,6 @@ describe("watchChanges", () => {
       },
     );
     expect(source.url).toBe("/api/events");
-    source.fire("open");
-    expect(calls).toBe(0);
     source.fire("change");
     source.fire("change");
     expect(calls).toBe(2);
@@ -45,19 +43,19 @@ describe("watchChanges", () => {
     expect(source.closed).toBe(true);
   });
 
-  it("refetches once when the stream comes back after dropping", () => {
+  it("refetches when the stream first opens, and when it comes back after dropping", () => {
     const source = new FakeSource();
     let calls = 0;
     watchChanges(
       () => calls++,
       () => source,
     );
-    source.fire("error");
-    source.fire("error");
     source.fire("open");
     expect(calls).toBe(1);
-    source.fire("open");
+    source.fire("error");
     expect(calls).toBe(1);
+    source.fire("open");
+    expect(calls).toBe(2);
   });
 });
 

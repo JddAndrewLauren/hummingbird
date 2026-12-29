@@ -3,24 +3,25 @@
 // says so, with the formats it does have, instead of a picture.
 import { Box } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { formatList, type Model } from "./library";
+import { formatList, previewRev, type Model } from "./library";
 import { observeThumb, thumbnail } from "./preview";
 
 export function Thumb({ model, more }: { model: Model; more?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [src, setSrc] = useState<string | null>(null);
   const preview = model.preview;
+  const rev = previewRev(model);
   useEffect(() => {
     if (!preview || !ref.current) return;
     let live = true;
     const undo = observeThumb(ref.current, () => {
-      thumbnail(preview).then((url) => live && setSrc(url));
+      thumbnail(preview, rev).then((url) => live && setSrc(url));
     });
     return () => {
       live = false;
       undo();
     };
-  }, [preview]);
+  }, [preview, rev]);
 
   if (!preview) {
     return (
