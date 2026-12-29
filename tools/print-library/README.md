@@ -590,6 +590,8 @@ supplies:                 # in the order they were added
   `library.yaml` cannot be read, nothing is dropped, since that file may
   name one. Removing the last need for a supply writes only `library.yaml`;
   the supply leaves the page at once and the file at its next write.
+- **Adding by hand: write the need first.** A supply no need names is
+  dropped at the next write to this file.
 - **Read tolerantly.** A null reads as absent, a bare number or `true` as
   text, and an unknown state as ordered. Only a supply with no `id` makes
   the file unreadable. What a write did not touch goes back as it was, and
