@@ -1,9 +1,10 @@
 // A model's thumbnail (#927): drawn from its STL by the one shared renderer
 // in `preview.ts` once the card comes near the screen. A model with no STL
-// says so, with the formats it does have, instead of a picture.
+// shows the picture its 3MF carries, else says so, with the formats it has.
 import { Box } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { formatList, previewRev, type Model } from "./library";
+import { formatList, pictureUrl, previewRev, type Model } from "./library";
+import { Picture } from "./Picture";
 import { observeThumb, thumbnail } from "./preview";
 
 export function Thumb({ model, more }: { model: Model; more?: number }) {
@@ -24,16 +25,21 @@ export function Thumb({ model, more }: { model: Model; more?: number }) {
   }, [preview, rev]);
 
   if (!preview) {
+    const picture = pictureUrl(model);
+    const none = (
+      <div className="none">
+        <Box size={24} aria-hidden />
+        <span className="hb-meta">
+          {formatList(model)} only
+          <br />
+          no preview
+        </span>
+      </div>
+    );
     return (
-      <div className="thumb" data-preview="none">
-        <div className="none">
-          <Box size={24} aria-hidden />
-          <span className="hb-meta">
-            {formatList(model)} only
-            <br />
-            no preview
-          </span>
-        </div>
+      <div className="thumb" data-preview={picture ? "picture" : "none"}>
+        {picture ? <Picture src={picture} fallback={none} /> : none}
+        {more !== undefined && more > 0 && <span className="more">+{more}</span>}
       </div>
     );
   }

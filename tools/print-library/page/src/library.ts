@@ -199,6 +199,13 @@ export function fileUrl(path: string): string {
   return "/api/file/" + path.split("/").map(encodeURIComponent).join("/");
 }
 
+/** The picture inside the model's 3MF, if it has a 3MF (which may carry none). */
+export function pictureUrl(model: Model): string | null {
+  const file = model.formats.find((f) => f.ext === "3mf");
+  // The version in the address: a 3MF saved again keeps its path.
+  return file ? `/api/picture/${file.path.split("/").map(encodeURIComponent).join("/")}?r=${file.modified}-${file.size}` : null;
+}
+
 /** Where a model sits: its project, or `null` for a loose folder. */
 export interface Found {
   model: Model;

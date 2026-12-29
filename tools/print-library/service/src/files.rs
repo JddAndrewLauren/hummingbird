@@ -250,7 +250,7 @@ fn rollback(done: &[Pending]) -> Result<(), (PathBuf, io::Error)> {
 }
 
 /// Writes `bytes` beside `path` and renames the copy over it.
-fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().ok_or_else(|| io::Error::other("no folder to write in"))?;
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");

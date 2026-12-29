@@ -199,18 +199,18 @@ fn at(what: &'static str, path: &Path) -> impl FnOnce(io::Error) -> GatherError 
 /// The main clone, then every immediate subfolder of the checkouts folder
 /// that is a git working copy (has a `.git` folder or file), in name order.
 /// The main clone is not listed twice if it sits in the checkouts folder.
-pub fn checkouts(config: &Config) -> Result<Vec<Checkout>, GatherError> {
-    let mut out = vec![Checkout { name: folder_name(&config.main_clone), root: config.main_clone.clone() }];
+pub fn checkouts(main_clone: &Path, folder: &Path) -> Result<Vec<Checkout>, GatherError> {
+    let mut out = vec![Checkout { name: folder_name(main_clone), root: main_clone.to_path_buf() }];
     let mut others = Vec::new();
-    for entry in fs::read_dir(&config.checkouts).map_err(at("read", &config.checkouts))? {
-        let entry = entry.map_err(at("read", &config.checkouts))?;
+    for entry in fs::read_dir(folder).map_err(at("read", folder))? {
+        let entry = entry.map_err(at("read", folder))?;
         let path = entry.path();
         let kind = entry.file_type().map_err(at("read", &path))?;
         if !kind.is_dir() || !path.join(".git").exists() {
             continue;
         }
         let root = fs::canonicalize(&path).map_err(at("read", &path))?;
-        if root == config.main_clone {
+        if root == main_clone {
             continue;
         }
         others.push(Checkout { name: folder_name(&root), root });
@@ -307,7 +307,7 @@ pub fn gather(config: &Config, mode: Mode) -> Result<Report, GatherError> {
 /// a `cp -p` gives the finished file back its older time, and the half copy
 /// would then count as the newer one and be kept for good.
 pub fn gather_settled(config: &Config, mode: Mode, settle: Duration) -> Result<Report, GatherError> {
-    let checkouts = checkouts(config)?;
+    let checkouts = checkouts(&config.main_clone, &config.checkouts)?;
 
     // Every repo-relative path, with each checkout's copy of it.
     let mut by_path: std::collections::BTreeMap<PathBuf, Vec<Found>> = Default::default();
