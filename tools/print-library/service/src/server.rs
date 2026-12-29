@@ -90,7 +90,8 @@
 //!   there.
 //! - The queue (#933): `GET /api/queue` answers `crate::queue::Queue`; each
 //!   write is a JSON body naming the queue's `revision`, answering
-//!   `{"queue": <the queue, read afresh>}`. The rules are `crate::queue`'s:
+//!   `{"queue": <the queue, read afresh>}`. Each row carries its print time
+//!   (`crate::print_time`). The rules are `crate::queue`'s:
 //!   - `POST /api/queue` `{revision, models: [stem, ...]}` adds;
 //!   - `PATCH /api/queue/<index>` `{revision, qty?, state?}`;
 //!   - `DELETE /api/queue/<index>` `{revision}`;
@@ -166,7 +167,7 @@ use crate::edit::{self, Field};
 use crate::files::{self, WriteError};
 use crate::inbox::{self, InboxError};
 use crate::new_project::{self, NewError};
-use crate::{groups, moves, needs, queue, scan, supplies};
+use crate::{groups, moves, needs, print_time, queue, scan, supplies};
 use crate::watch::{self, Hub};
 
 /// The change stream's content type: an answer with it is a stream to hold
@@ -755,7 +756,7 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
                 json["supplies_revision"] = left.into();
             }
             if route == "need failure" {
-                match queue::read(&site.main_clone, &site.models) {
+                match timed_queue(site) {
                     Ok(q) => json["queue"] = json!(q),
                     Err(e) => return Reply::text(500, &format!("reading {}: {e}", queue::FILE)),
                 }
@@ -838,6 +839,13 @@ fn write_status(e: &groups::WriteError) -> u16 {
     }
 }
 
+/// The queue as every route answers it: read afresh, each row with its time.
+fn timed_queue(site: &Site) -> io::Result<queue::Queue> {
+    let mut q = queue::read(&site.main_clone, &site.models)?;
+    print_time::fill(&mut q, &site.models, &print_time::cache_path(&site.ledger));
+    Ok(q)
+}
+
 /// The queue's routes (#933), `rest` being the path after `/api/queue`.
 fn queue_route(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
     #[derive(serde::Deserialize)]
@@ -860,7 +868,7 @@ fn queue_route(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
     }
     let (main, models) = (&site.main_clone, &site.models);
     if matches!((method, rest), ("GET" | "HEAD", "")) {
-        return match queue::read(main, models) {
+        return match timed_queue(site) {
             Ok(q) => Reply { status: 200, content_type: "application/json", body: serde_json::to_vec(&q).expect("the queue always serializes") },
             Err(e) => Reply::text(500, &format!("reading {}: {e}", queue::FILE)),
         };
@@ -888,7 +896,7 @@ fn queue_route(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         Ok((status, Ok(()))) => status,
         Ok((_, Err(e))) => return Reply::text(queue_status(&e), &e.to_string()),
     };
-    match queue::read(main, models) {
+    match timed_queue(site) {
         Ok(q) => Reply { status, content_type: "application/json", body: serde_json::json!({ "queue": q }).to_string().into_bytes() },
         Err(e) => Reply::text(500, &format!("reading {}: {e}", queue::FILE)),
     }
@@ -1112,6 +1120,8 @@ pub fn serve(site: Site) -> io::Result<()> {
     let folders: Vec<&Path> = [&site.main_clone, &site.models].into_iter().chain(&site.inbox).map(PathBuf::as_path).collect();
     let _watch = watch::start(&folders, Arc::clone(&hub)).map_err(io::Error::other)?;
     let server = tiny_http::Server::http(("127.0.0.1", site.port)).map_err(io::Error::other)?;
+    let times = print_time::cache_path(&site.ledger);
+    print_time::start(site.main_clone.clone(), site.models.clone(), times, print_time::APP.into(), Arc::clone(&hub));
     println!("print-library: serving http://127.0.0.1:{}/", site.port);
     // One request at a time: a write's read, check and rename are never
     // interleaved with another's.

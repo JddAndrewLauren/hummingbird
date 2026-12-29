@@ -18,6 +18,13 @@ export function ago(changed: number | null, now: number): string {
   return `${Math.floor(days / 365)}y ago`;
 }
 
+/** A print time to the minute: `45m`, `3h`, `14h 48m`; `~3h` when `rough`. */
+export function printTime(seconds: number, rough = false): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  const [h, m] = [Math.floor(minutes / 60), minutes % 60];
+  return `${rough ? "~" : ""}${[h && `${h}h`, m && `${m}m`].filter(Boolean).join(" ")}`;
+}
+
 /** A file size: `812 B`, `1.4 KB`, `12 MB`. */
 export function bytes(n: number): string {
   if (n < 1000) return `${n} B`;

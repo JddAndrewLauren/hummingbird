@@ -362,7 +362,7 @@ a.chip .hb-meta { color: var(--text-muted); }
 .q-sub { display: flex; align-items: center; gap: 6px; padding: 8px 12px 6px; border-top: 1px solid var(--border-subtle); background: var(--surface-quiet);
   color: var(--text-secondary); text-decoration: none; }
 a.q-sub:hover { color: var(--text-link); }
-.q-row { display: grid; grid-template-columns: 44px auto minmax(0, 1fr) auto; grid-template-areas: "t n n x" "t s s s" "t q . st"; gap: 4px 8px; align-items: center;
+.q-row { display: grid; grid-template-columns: 44px auto minmax(0, 1fr) auto; grid-template-areas: "t n n x" "t s s s" "t q tm st"; gap: 4px 8px; align-items: center;
   padding: 10px 8px 10px 12px; border-top: 1px solid var(--border-subtle); }
 .q-sub + .q-row { border-top: 0; }
 .q-thumb { grid-area: t; align-self: start; width: 44px; padding: 0; border: 0; background: none; border-radius: var(--radius-sm); overflow: hidden; }
@@ -377,6 +377,8 @@ button.q-thumb:focus-visible { outline: none; box-shadow: var(--ring-focus); }
   background: var(--surface-card); color: var(--text-secondary); }
 .q-row .qty button:hover:not([disabled]) { border-color: var(--border-strong); color: var(--text-primary); }
 .q-row .qty button[disabled] { color: var(--text-muted); cursor: not-allowed; }
+/* About 55px wide: `~14h 48m` fits untracked, a longer one wraps. */
+.q-row .time { grid-area: tm; justify-self: end; text-align: right; letter-spacing: 0; }
 .q-row button.pill { grid-area: st; border: 0; min-width: 76px; justify-content: center; }
 .q-row button.pill:active:not([disabled]) { transform: scale(var(--press-scale)); }
 .q-row .iconbtn { grid-area: x; justify-self: end; }
@@ -435,7 +437,7 @@ input.ed-field.need-text { letter-spacing: normal; }
 .card-needs .line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-needs svg { flex: none; }
 .card-needs .line > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.q-row { grid-template-areas: "t n n x" "t s s s" "t h h h" "t q . st"; }
+.q-row { grid-template-areas: "t n n x" "t s s s" "t h h h" "t q tm st"; }
 .q-row .held { grid-area: h; display: flex; align-items: center; gap: 6px; min-width: 0; font: var(--type-body-sm); color: var(--status-warn-fg); }
 .q-row .held svg { flex: none; }
 .q-row .held > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
