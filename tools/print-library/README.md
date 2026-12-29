@@ -278,6 +278,20 @@ the browser); closed, it shows how many prints are left. An outside edit
 of `queue.yaml` redraws the panel like any other (#935); each write names
 the queue as it was drawn when clicked, so an edit in between is refused.
 
+Each row not yet printed also says **how long it takes to print**, its
+quantity included, and the panel's head how long everything left takes. A
+model file rarely carries a time, so the service slices each queued model in
+the background with Bambu Studio's command line (it must be in
+`/Applications`; no window opens), one at a time, usually in seconds. A 3MF
+with print settings is sliced with those. Any other 3MF, an STL or an OBJ is
+sliced as the file lies with stock ones (X2D, 0.20 mm Standard, PLA Basic, tree supports
+where needed), and its time starts with `~`: a rough guess. Hovering a time
+says which it was, or why there is none (a part too big for the bed, say, or
+a model that is only a PLY, AMF or binary G-code).
+A quantity counts as that many separate prints. Times are kept in
+`print-times.json` beside the config file, outside the notebook; a model
+file saved again is sliced again (`service/src/print_time.rs`).
+
 Since #934 the header has a **commit** button counting the files the page
 has changed since the last commit (a write-up field, a whole document, a
 new project, a `library.yaml`, the queue). It opens a card hung under it:
@@ -430,8 +444,8 @@ The routes:
 - `GET /api/queue` and its writes (#933): `POST /api/queue` `{revision,
   models}` adds, `PATCH /api/queue/<index>` `{revision, qty?, state?}`,
   `DELETE /api/queue/<index>` `{revision}` and `POST
-  /api/queue/clear-printed` `{revision}`. Each write answers the queue read
-  afresh; the statuses are the group writes'.
+  /api/queue/clear-printed` `{revision}`. Each row carries its print
+  `time`. Each write answers the queue read afresh; the statuses are the group writes'.
 
 Each write names the revision it was based on and is answered 409, with
 the file as it is now, when the file changed on disk since; the routes'
@@ -628,9 +642,10 @@ install/install.sh uninstall    # unloads it, removes the plist and the installe
 ```
 
 The uninstall keeps the config and the log, and says so when there was
-nothing to remove. It keeps the commit's ledger (`written.json`) too: that
-file sits beside the config, so the installed copy and the live rig share
-it when they run on the same config. Neither file in `install/` holds a real path: the
+nothing to remove. It keeps the commit's ledger (`written.json`) and the
+print times (`print-times.json`, safe to delete) too: both sit beside the
+config, so the installed copy and the live rig share them when they run on
+the same config. Neither file in `install/` holds a real path: the
 install fills the template's placeholders from your home folder and your
 config. `install/test-install.sh` tests both commands against a temporary
 home folder, with stand-ins for `launchctl` and `curl`, so it never touches

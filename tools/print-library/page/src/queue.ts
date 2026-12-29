@@ -19,6 +19,14 @@ export type State = (typeof STATES)[number];
 /** The extensions that make a model printable: meshes and sliced prints. */
 export const PRINTABLE = ["stl", "3mf", "obj", "ply", "amf", "gcode", "bgcode"];
 
+/** How long one print of a model takes (`../../service/src/print_time.rs`):
+ * read from a sliced file, sliced with the file's own settings, or sliced
+ * with stock ones, which makes it a rough guess. */
+export type PrintTime =
+  | { state: "ready"; seconds: number; basis: "sliced" | "settings" | "defaults" }
+  | { state: "pending" }
+  | { state: "failed"; why: string };
+
 export interface Row {
   /** Repo-relative stem, as a model's `path`. */
   model: string;
@@ -26,6 +34,8 @@ export interface Row {
   state: string;
   /** The model has no file any more; the row is kept. */
   missing: boolean;
+  /** `null` when the file is gone, or for a printed row never timed. */
+  time?: PrintTime | null;
 }
 
 export interface Queue {
@@ -84,6 +94,20 @@ const open = (r: Row) => r.state !== "printed";
 /** How many prints are left: the quantities of every row not printed. */
 export function leftToPrint(rows: readonly Row[]): number {
   return rows.filter(open).reduce((n, r) => n + r.qty, 0);
+}
+
+/** The print time left: every row not printed, times its quantity. `rough`
+ * when any of it is a guess from stock settings; `untimed` counts the prints
+ * with no time (still being worked out, or none to be had). */
+export function timeLeft(rows: readonly Row[]): { seconds: number; rough: boolean; untimed: number } {
+  const left = { seconds: 0, rough: false, untimed: 0 };
+  for (const r of rows.filter(open)) {
+    if (r.time?.state === "ready") {
+      left.seconds += r.time.seconds * r.qty;
+      left.rough ||= r.time.basis === "defaults";
+    } else left.untimed += r.qty;
+  }
+  return left;
 }
 
 /** A model's row that is not printed yet, if any: what its button counts. */

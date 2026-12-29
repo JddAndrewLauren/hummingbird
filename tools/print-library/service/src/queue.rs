@@ -33,13 +33,14 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Value;
 
 use crate::groups::revision;
 use crate::models::is_model;
+use crate::print_time::PrintTime;
 
 /// The file's name at the main clone's root.
 pub const FILE: &str = "queue.yaml";
@@ -115,6 +116,9 @@ pub struct RowView {
     pub state: String,
     /// The model has no file in the synced model folder any more.
     pub missing: bool,
+    /// How long one print takes; [`read`] leaves it empty and
+    /// `crate::print_time::fill` fills it in.
+    pub time: Option<PrintTime>,
 }
 
 /// Parses a file's text. `Err` says why it cannot be used.
@@ -169,15 +173,16 @@ pub fn read(main_clone: &Path, models: &Path) -> io::Result<Queue> {
             rows: file
                 .rows
                 .into_iter()
-                .map(|r| RowView { missing: formats(models, &r.model).is_empty(), model: r.model, qty: r.qty, state: r.state })
+                .map(|r| RowView { missing: formats(models, &r.model).is_empty(), model: r.model, qty: r.qty, state: r.state, time: None })
                 .collect(),
         },
     })
 }
 
-/// The lower-case extensions of the model files sharing the stem `model` in
-/// `models`. None for a stem that is not a plain repo-relative path.
-fn formats(models: &Path, model: &str) -> Vec<String> {
+/// The model files sharing the stem `model` in `models`, each with its
+/// lower-case extension. None for a stem that is not a plain repo-relative
+/// path.
+fn formats(models: &Path, model: &str) -> Vec<(String, PathBuf)> {
     let path = Path::new(model);
     let plain = !model.is_empty()
         && !model.contains('\0')
@@ -190,15 +195,20 @@ fn formats(models: &Path, model: &str) -> Vec<String> {
     entries
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| is_model(name))
-        .filter_map(|name| name.rsplit_once('.').filter(|(s, _)| *s == stem).map(|(_, ext)| ext.to_ascii_lowercase()))
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
+        .filter(|(name, _)| is_model(name))
+        .filter_map(|(name, path)| name.rsplit_once('.').filter(|(s, _)| *s == stem).map(|(_, ext)| (ext.to_ascii_lowercase(), path)))
         .collect()
 }
 
 /// Whether `model` has a printable file in `models`.
 pub fn printable(models: &Path, model: &str) -> bool {
-    formats(models, model).iter().any(|ext| PRINTABLE.contains(&ext.as_str()))
+    !printable_files(models, model).is_empty()
+}
+
+/// `model`'s printable files in `models`, each with its lower-case extension.
+pub fn printable_files(models: &Path, model: &str) -> Vec<(String, PathBuf)> {
+    formats(models, model).into_iter().filter(|(ext, _)| PRINTABLE.contains(&ext.as_str())).collect()
 }
 
 /// A write refused, or failed.

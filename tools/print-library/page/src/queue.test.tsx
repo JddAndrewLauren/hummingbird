@@ -186,6 +186,28 @@ describe("the panel", () => {
     expect(html).toContain("5 printing · 2 queued · 1 printed");
   });
 
+  it("says how long each row takes, its quantity included, and how long all that is left takes", () => {
+    const timed = (r: Row, time: Row["time"]): Row => ({ ...r, time });
+    const html = panel([], {
+      ...queue,
+      rows: [
+        timed(rows[0], { state: "ready", seconds: 3_600, basis: "settings" }),
+        timed(rows[2], { state: "ready", seconds: 1_800, basis: "defaults" }),
+        timed(rows[3], { state: "ready", seconds: 36_000, basis: "sliced" }),
+        timed(rows[4], null),
+        timed(rows[1], { state: "pending" }),
+        timed(rows[5], { state: "failed", why: "too big" }),
+      ],
+    });
+    expect(html).toMatch(/data-time="ready" title="sliced with the file[^"]*">1h</);
+    expect(html).toMatch(/data-time="ready" title="30m each, a rough guess[^"]*">~2h</);
+    expect(html).toMatch(/data-time="pending"[^>]*>timing…</);
+    expect(html).toMatch(/data-time="failed" title="too big">no time</);
+    // The printed row's 10 hours are done; 1 + 2 + 3 prints have no time.
+    expect(html).toMatch(/data-time-left="true">~3h of printing · 6 not timed</);
+    expect(panel()).not.toContain("data-time");
+  });
+
   it("keeps a folded project group folded: its header stays, its rows go", () => {
     const html = panel(["herb-planter"]);
     expect(html).toMatch(/data-queue-group="herb-planter" data-folded="true"/);
