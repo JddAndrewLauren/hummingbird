@@ -15,6 +15,7 @@
 //! and both, with the reader's raw editor, go through [`files`]' safe-write
 //! rule. Since #934 the page commits what it wrote ([`commit`]), never
 //! pushing. [`inbox`] files downloaded models into the library.
+//! [`print_time`] works out how long each queued model takes to print.
 //! Nothing here ever calls hummingbird's authority.
 
 pub mod autogather;
@@ -30,6 +31,7 @@ pub mod models;
 pub mod moves;
 pub mod needs;
 pub mod new_project;
+pub mod print_time;
 pub mod queue;
 pub mod scan;
 pub mod server;
