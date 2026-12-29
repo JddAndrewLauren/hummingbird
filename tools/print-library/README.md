@@ -65,8 +65,8 @@ glossary and is not this tool's.
   (STL, 3MF, OBJ, PLY, AMF, G-code); a CAD file alone is not.
 - **Need**: something that must be met before the real print, written on a
   project, a group or a model. It is **met** once ticked, else **unmet**.
-  This version writes two kinds: free-form text ("Needs measurements" is a
-  one-click text, not a kind), and a **supply**.
+  This version writes three kinds: free-form text ("Needs measurements" is a
+  one-click text, not a kind), a **supply**, and a **test print**.
 - **Supply**: a material or part being waited for, listed once for the whole
   notebook in `supplies.yaml` and named by the needs waiting on it, in any
   number of projects. It is **ordered**, then **arrived**; one that needs
@@ -75,11 +75,16 @@ glossary and is not this tool's.
   waited for is listed.
 - **Missing supply**: what a need shows when the supply it names is not in
   the file. It counts as unmet.
+- **Test print**: a model that must be printed and judged good before the
+  real print, named by the need waiting on it. Printed is not passed: the
+  need is met only once the operator says it **passed**. **Failed** leaves it
+  unmet, to be printed again.
 - **Held**: a model with an unmet need of its own, of a group above it or of
-  its project.
+  its project. A model that is itself a test print is held by no test need,
+  only by the others.
 - **Ready to print**: a project that is not archived, done or shelved, and
   has a live printable model, not in a superseded iteration, that nothing
-  holds.
+  holds. A test print still to pass does not make its own project ready.
 - **Print queue**: the models waiting to be printed, each a **row** with a
   quantity and a state (queued, printing, printed), in the notebook's
   `queue.yaml`. The library's own; never a hummingbird item.
@@ -338,6 +343,19 @@ Unticking Arrived sets it back to ordered and unticks Dried. A met supply
 leaves the list and still shows, met, on the needs naming it, where it can
 be set back. `page/src/supplies.ts` decides all of it.
 
+Since #955 "A test print" beside a new need picks a printable model of the
+project and, if wanted, says what it checks. The need shows where the test
+stands, read from the queue: to print (with "Add to queue"), queued,
+printing, or printed. Clicking the model opens its viewer. Once its row is
+printed, the need and the row both ask whether it **passed**; printed alone
+meets nothing. Passed meets the need. Failed leaves it unmet and stops the
+asking about every print of it there is now, and the next one asks again.
+Either can be given at any time, with no row at all or with the model's file
+gone (the need says so), and a passed test can be set back to unmet. The
+model is found by its stem, so it and the need can each move to another
+project. `page/src/test-prints.ts` decides where a test stands, `needs.ts`
+what it holds.
+
 Previews are STL only, drawn with three.js: one offscreen renderer draws
 every thumbnail, one at a time and only as its card nears the screen
 (`page/src/preview.ts`).
@@ -452,7 +470,15 @@ The routes:
   needs_drying?, revision}` makes one against `supplies.yaml`'s revision,
   writing both files or neither (as a move does); the answer then also has
   `supplies` and the `supplies_revision` the write left. Such a need can
-  only be removed; a change is refused with 422.
+  only be removed; a change is refused with 422. With `test`, the stem of a
+  printable model of the project, the need is a test print (#955) and `text`
+  is optional; `done: true` says it passed.
+- `POST /api/projects/<id>/needs/<need>/fail` (#955): `{revision, queue,
+  group? | model?}` says a test print failed, `queue` being the revision of
+  `queue.yaml` the page drew, so a print the page has not shown is never
+  judged. A printed row with no `print` id is given one, and then both files
+  are written or neither. The answer also has `queue`, read afresh; 409 when
+  either file changed since, 422 for a need of another kind.
 - `PATCH /api/supplies/<id>` (#954): `{revision, name?, state?,
   needs_drying?, dried?}` changes one supply, `revision` being
   `supplies.yaml`'s, and answers `{supplies, revision}`; the statuses are
@@ -554,12 +580,17 @@ rows:                     # in the order they were added; never ordered by hand
   - model: projects/example/models/box-85mm   # repo-relative stem, as in library.yaml
     qty: 1                # 1 to 999
     state: queued         # queued | printing | printed
+    print: p7x2k9d        # printed rows only, generated: which print this is (#955)
 ```
 
 - **Adding** takes printable models only. A model with a row not yet
   printed gets one more on that row; otherwise a new queued row of one is
   appended. One add may name several models (Queue all); one that cannot
   be added refuses them all.
+- **`print`** tells one print from the next, for a test print's verdict. A
+  row gets a fresh one each time it becomes printed and loses it when it
+  leaves that state. One marked printed by hand has none and still counts;
+  failing its test gives it one.
 - **Kept, not dropped.** A row whose model file is gone stays, is written
   back untouched and shows as missing. Keys this version does not know are
   kept.
@@ -634,6 +665,12 @@ needs:                    # what it is waiting for (#953); left out when there a
   - id: n8c3d5f
     kind: supply          # waits on a supply (#954); its state is never kept here
     supply: s9m2c4d       # an id in supplies.yaml
+  - id: n2t6w8r
+    kind: test            # waits on a test print (#955)
+    model: projects/example/models/fit-test   # the stem to print first, wherever it is now
+    text: Fits the rail   # what it checks; may be empty
+    done: false           # true once it passed
+    failed: [p7x2k9d]     # once failed: the prints judged, by queue.yaml's `print`
 groups:                   # array order is display order
   - id: g4k7q2x           # generated, stable, never changed: a rename keeps it
     name: Box
@@ -765,7 +802,7 @@ an image), linked to and from the herb planter's write-up; a `queue.yaml`
 with rows from two projects (one printing, one printed, one whose file is
 gone); a `supplies.yaml` with two supplies still ordered, one of which
 needs drying and holds up two projects (the herb planter and the tool
-wall); an inbox with a 3MF there twice, an STL, a file the library already
+wall); a shelf bracket whose one unmet need is a test print; an inbox with a 3MF there twice, an STL, a file the library already
 holds and a zip; and an invented project template (`templates/project.md`) that the
 demo's config names, so New works. The copy's git config names an invented
 author, so Commit works. Everything the page writes, and every commit,

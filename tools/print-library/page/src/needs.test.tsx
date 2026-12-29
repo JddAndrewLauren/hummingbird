@@ -74,8 +74,8 @@ describe("what holds a model", () => {
   });
 
   it("counts a kind it does not know unless done, by its text or its kind", () => {
-    const p = project({ needs: [need("ASA, black", { kind: "supply" }), need("", { kind: "test" }), need("x", { kind: "later", done: true })], models: [model("a", null)] });
-    expect(texts(holding(buildTree(p), p.models[0]))).toEqual(["ASA, black", "test need"]);
+    const p = project({ needs: [need("ASA, black", { kind: "supply" }), need("", { kind: "odd" }), need("x", { kind: "later", done: true })], models: [model("a", null)] });
+    expect(texts(holding(buildTree(p), p.models[0]))).toEqual(["ASA, black", "odd need"]);
   });
 });
 
@@ -203,7 +203,7 @@ describe("the list", () => {
   it("shows met needs ticked, inherited ones by where they are set, and an unknown kind unchangeable", () => {
     const p = nested();
     const tree = buildTree(p);
-    const writes = { add: async () => {}, addSupply: async () => {}, change: async () => {}, remove: async () => {} };
+    const writes = { add: async () => {}, addSupply: async () => {}, addTest: async () => {}, fail: async () => {}, change: async () => {}, remove: async () => {} };
     const html = renderToStaticMarkup(
       <NeedsList needs={[need("done one", { done: true }), need("ASA, black", { kind: "later" })]} inherited={holding(tree, p.models[0]).slice(1)} revision="r1" writes={writes} />,
     );

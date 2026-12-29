@@ -9,18 +9,22 @@
 // shown and not changed. A need for a supply (#954) shows the supply, whose
 // name, step and drying are changed right there for everything waiting on it
 // (`SupplyControls`); "A supply" offers those still being waited for, or a
-// new one. Below come the unmet needs inherited from above,
+// new one. A test print (#955) shows its model, where it stands and its
+// verdict (`TestPrint.tsx`); "A test print" picks a model of the project.
+// Below come the unmet needs inherited from above,
 // each naming where it is set. Each write names the `library.yaml` revision
 // its edit began on; the page (or the viewer) says why one was refused.
-import { Hourglass, Package, Plus, X } from "lucide-react";
+import { FlaskConical, Hourglass, Package, Plus, X } from "lucide-react";
 import { useContext, useState } from "react";
 import type { NeedPatch, SupplyChoice } from "./api";
 import { Editable } from "./Editable";
 import { count } from "./format";
-import type { Need } from "./library";
+import type { Model, Need } from "./library";
 import { heldKey, isEditableNeed, needText, PRESET, type Held, type QueueWarning } from "./needs";
 import { stepOf, SuppliesContext, supplyName } from "./supplies";
 import { SupplyControls } from "./SupplyControls";
+import { TestNeed, TestPicker } from "./TestPrint";
+import { isTest } from "./test-prints";
 
 /** The writes on one project's, group's or model's needs; each rejects
  * when it is refused. */
@@ -28,6 +32,10 @@ export interface NeedWrites {
   add: (text: string, revision: string) => Promise<void>;
   /** Adds a need for a supply (#954), a new one made against `suppliesRevision`. */
   addSupply: (choice: SupplyChoice, revision: string, suppliesRevision: string) => Promise<void>;
+  /** Adds a test print of `model`, a stem (#955). */
+  addTest: (model: string, text: string, revision: string) => Promise<void>;
+  /** Says a test print failed, judging the prints in the queue drawn. */
+  fail: (id: string, revision: string, queueRevision: string) => Promise<void>;
   change: (id: string, patch: NeedPatch, revision: string) => Promise<void>;
   remove: (id: string, revision: string) => Promise<void>;
 }
@@ -39,14 +47,19 @@ export interface NeedsListProps {
   revision: string;
   /** Absent, the list is read-only, and an empty one is not drawn. */
   writes?: NeedWrites;
+  /** The models a test print can be picked from (#955); none, none is offered. */
+  testable?: readonly { path: string; label: string }[];
+  /** Opens a test print's model. */
+  onModel?: (m: Model) => void;
 }
 
 const nothing = () => {};
 
-export function NeedsList({ needs, inherited = [], revision, writes }: NeedsListProps) {
+export function NeedsList({ needs, inherited = [], revision, writes, testable = [], onModel }: NeedsListProps) {
   const [draft, setDraft] = useState("");
   const [adding, setAdding] = useState(false);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState<"supply" | "test" | null>(null);
+  const pick = (what: "supply" | "test") => setPicking(picking === what ? null : what);
   const supplies = useContext(SuppliesContext);
   if (!writes && needs.length + inherited.length === 0) return null;
   const add = (text: string, typed: boolean) => {
@@ -86,6 +99,7 @@ export function NeedsList({ needs, inherited = [], revision, writes }: NeedsList
                 </li>
               );
             }
+            if (isTest(n)) return <TestNeed key={n.id} need={n} revision={revision} writes={writes} onModel={onModel} removal={removal(n)} />;
             const edit = isEditableNeed(n) ? writes : undefined;
             return (
               <li key={n.id} className={n.done ? "met" : undefined} data-need={n.id}>
@@ -138,17 +152,23 @@ export function NeedsList({ needs, inherited = [], revision, writes }: NeedsList
             {PRESET}
           </button>
           {supplies?.change && (
-            <button type="button" className={`chip${picking ? " on" : ""}`} aria-expanded={picking} data-pick-supply onClick={() => setPicking(!picking)}>
+            <button type="button" className={`chip${picking === "supply" ? " on" : ""}`} aria-expanded={picking === "supply"} data-pick-supply onClick={() => pick("supply")}>
               <Package size={14} aria-hidden />A supply
+            </button>
+          )}
+          {testable.length > 0 && (
+            <button type="button" className={`chip${picking === "test" ? " on" : ""}`} aria-expanded={picking === "test"} data-pick-test onClick={() => pick("test")}>
+              <FlaskConical size={14} aria-hidden />A test print
             </button>
           )}
         </form>
       )}
-      {writes && supplies?.change && picking && (
+      {writes && picking === "test" && testable.length > 0 && <TestPicker models={testable} onPick={(model, text) => writes.addTest(model, text, revision).then(() => setPicking(null))} onClose={() => setPicking(null)} />}
+      {writes && supplies?.change && picking === "supply" && (
         <SupplyPicker
           has={needs.flatMap((n) => (n.kind === "supply" && n.supply ? [n.supply] : []))}
-          onPick={(choice) => writes.addSupply(choice, revision, supplies.file.revision).then(() => setPicking(false))}
-          onClose={() => setPicking(false)}
+          onPick={(choice) => writes.addSupply(choice, revision, supplies.file.revision).then(() => setPicking(null))}
+          onClose={() => setPicking(null)}
         />
       )}
       {inherited.length > 0 && (

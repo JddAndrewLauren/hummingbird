@@ -54,10 +54,14 @@
 // need, card, filter and warning at once. Their writes go through the same
 // one-at-a-time rule, and one that makes a supply with its need runs in both
 // files' turns.
+//
+// Test prints (#955) are joined to their models the same way (`joinTests`).
+// Passed is a need's write; Failed also reads the queue it judges, so its
+// answer brings the queue with it, and a stale one reloads both.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Acts, MoveActs } from "./Acts";
 import { CommitControl } from "./CommitControl";
-import { addNeed, addSupplyNeed, changeNeed, changeSupply, createGroup, createWanted, moveThing, removeNeed, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type SuppliesWritten, type Written } from "./api";
+import { addNeed, addSupplyNeed, addTestNeed, changeNeed, changeSupply, createGroup, createWanted, failNeed, moveThing, removeNeed, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type SuppliesWritten, type Written } from "./api";
 import { starredThings, type StarredThing } from "./flags";
 import { count } from "./format";
 import { Header } from "./Header";
@@ -80,6 +84,7 @@ import { addToQueue, changeRow, clearPrinted, fetchQueue, fetchQueueText, leftTo
 import { parseReady, parseRoute, readyHref, routeHref, type Route } from "./route";
 import { Shelf } from "./Shelf";
 import { joinSupplies, SuppliesContext, waitedFor, type Place, type SuppliesApi } from "./supplies";
+import { joinTests, testable, type SetTest } from "./test-prints";
 import { applyTheme, initialTheme, type Theme } from "./theme";
 import { buildTree, nodeFor, pathTo, type Tree } from "./tree";
 import { Viewer } from "./Viewer";
@@ -115,7 +120,7 @@ function docDepth(): number {
 export function App() {
   /** As the service answered it; everything drawn reads `library`. */
   const [scanned, setLibrary] = useState<Library | null>(null);
-  const library = useMemo(() => scanned && joinSupplies(scanned), [scanned]);
+  const library = useMemo(() => scanned && joinTests(joinSupplies(scanned)), [scanned]);
   const [error, setError] = useState<string | null>(null);
   const [order, setOrder] = useState<Order>(orderFromUrl);
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -301,6 +306,7 @@ export function App() {
       const fresh = "projects" in done ? done.projects : "project" in done ? [done.project] : [];
       const supplies = "supplies" in done ? done.supplies : undefined;
       setLibrary((lib) => lib && { ...lib, supplies: supplies ?? lib.supplies, projects: lib.projects.map((p) => fresh.find((f) => f.id === p.id) ?? p) });
+      if ("queue" in done && done.queue) setQueue(done.queue);
       setNotice(null);
       return done;
     } catch (e) {
@@ -328,6 +334,12 @@ export function App() {
             ? addSupplyNeed(p, target, choice, rev, suppliesBase)
             : own.current.run(SUPPLIES, suppliesBase, (from) => addSupplyNeed(p, target, choice, rev, from), (done) => done.supplies_revision ?? suppliesBase),
         ),
+      addTest: (model, text, base) => treeWrite(p, base, (rev) => addTestNeed(p, target, model, text, rev)),
+      fail: (id, base, queueBase) =>
+        treeWrite(p, base, (rev) => failNeed(p, target, id, rev, queueBase)).catch((e) => {
+          if (e instanceof WriteRefused && e.stale) fetchQueue().then(setQueue, () => {});
+          throw e;
+        }),
       change: (id, patch, base) => treeWrite(p, base, (rev) => changeNeed(p, target, id, patch, rev)),
       remove: (id, base) => treeWrite(p, base, (rev) => removeNeed(p, target, id, rev)),
     });
@@ -424,6 +436,17 @@ export function App() {
     setWarned(null);
     await queueWrite(() => addToQueue(base, models));
     setWarned(models);
+  };
+  /** A test print's verdict from its queue row (#955), said there if refused. */
+  const verdict = async (t: SetTest, passed: boolean, base: string) => {
+    const writes = needWrites(t.project)(t.target);
+    const revision = t.project.tree.revision;
+    try {
+      await (passed ? writes.change(t.need.id, { done: true }, revision) : writes.fail(t.need.id, revision, base));
+      setQueueNotice(null);
+    } catch (e) {
+      setQueueNotice(`Not saved — ${(e as Error).message}.`);
+    }
   };
   const queueApi: QueueApi | null = queue && !queue.error ? { rows: queue.rows, revision: queue.revision, add: queueAdd } : null;
   const trees = useMemo(() => {
@@ -582,6 +605,7 @@ export function App() {
           onChange={queue.error ? undefined : (i, change, base) => quiet(queueWrite(() => changeRow(base, i, change)))}
           onRemove={queue.error ? undefined : (i, base) => quiet(queueWrite(() => removeRow(base, i)))}
           onClear={queue.error ? undefined : (base) => void quiet(queueWrite(() => clearPrinted(base)))}
+          onVerdict={queue.error ? undefined : verdict}
           projectHref={(p, group) => href({ project: p.id, group, model: null })}
           onProject={(p, group) => go({ project: p.id, group, model: null })}
           onModel={openModel}
@@ -604,6 +628,8 @@ export function App() {
                 inherited={inheritedByModel(trees(found.project), found.model)}
                 revision={found.project.tree.revision}
                 writes={found.project.tree.error ? undefined : needWrites(found.project)({ model: found.model.path })}
+                testable={testable(trees(found.project), found.project, found.model.path)}
+                onModel={openModel}
               />
             )
           }
