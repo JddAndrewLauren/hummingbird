@@ -80,7 +80,6 @@ export function TestNeed({ need: n, revision, writes, onModel, removal }: { need
         )}
         {writes && (
           <div className="test-line">
-            {stage === "to print" && piece && <QueueButton model={piece} sm />}
             {n.done ? (
               <button type="button" className="btn sm" data-verdict="unset" disabled={busy} onClick={unset} title="Not passed after all">
                 Set back to unmet
@@ -91,6 +90,8 @@ export function TestNeed({ need: n, revision, writes, onModel, removal }: { need
                 <Verdict name={name} onPass={() => writes.change(n.id, { done: true }, revision)} onFail={queue ? () => writes.fail(n.id, revision, queue.revision) : undefined} />
               </>
             )}
+            {/* Last, so that no verdict slides under a second click on it. */}
+            {stage === "to print" && piece && <QueueButton model={piece} sm />}
           </div>
         )}
       </div>
