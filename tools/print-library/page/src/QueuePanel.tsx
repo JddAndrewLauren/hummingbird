@@ -38,8 +38,8 @@ export interface QueuePanelProps {
   onClear?: (base: string) => void;
   /** Says whether a test print passed (#955). */
   onVerdict?: (test: SetTest, passed: boolean, base: string) => Promise<void>;
-  projectHref: (p: Project) => string;
-  onProject: (p: Project) => void;
+  projectHref: (p: Project, group: string | null) => string;
+  onProject: (p: Project, group: string | null) => void;
   onModel: (m: Model) => void;
   notice?: string | null;
 }
@@ -191,7 +191,20 @@ function QueueRow({ r, held, base, drag, projectHref, onProject, onChange, onRem
   };
   const change = onChange && !busy ? (c: RowChange) => run(() => onChange(index, c, base)) : null;
   const remove = onRemove && !busy ? () => run(() => onRemove(index, base)) : null;
-  const sub = r.path.map((n) => ` › ${n}`).join("") + (row.missing ? " · file is gone — kept in queue.yaml" : "");
+  const [top, ...rest] = r.path;
+  const link = (p: Project, group: string | null, text: string) => (
+    <a
+      href={projectHref(p, group)}
+      onClick={(e) => {
+        if (!plain(e)) return;
+        e.preventDefault();
+        onProject(p, group);
+      }}
+    >
+      {text}
+    </a>
+  );
+  const sub = rest.map((n) => ` › ${n.name}`).join("") + (row.missing ? " · file is gone — kept in queue.yaml" : "");
   return (
     <div className={`q-row ${row.state}${row.missing ? " missing" : ""}${drag?.mark ?? ""}`} data-queue-row={row.model} data-state={row.state} {...drag?.props} draggable={drag && !busy}>
       {drag && (
@@ -224,20 +237,8 @@ function QueueRow({ r, held, base, drag, projectHref, onProject, onChange, onRem
       )}
       <span className="n">{r.name}</span>
       <span className="hb-meta sub">
-        {project ? (
-          <a
-            href={projectHref(project)}
-            onClick={(e) => {
-              if (!plain(e)) return;
-              e.preventDefault();
-              onProject(project);
-            }}
-          >
-            {r.home}
-          </a>
-        ) : (
-          r.home
-        )}
+        {project ? link(project, null, r.home) : r.home}
+        {project && top && <> › {link(project, top.id, top.name)}</>}
         {sub}
       </span>
       {held.length > 0 && (

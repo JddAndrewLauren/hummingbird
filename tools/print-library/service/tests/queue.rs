@@ -153,6 +153,20 @@ fn a_row_moves_to_the_index_named_and_the_others_keep_their_order() {
 }
 
 #[test]
+fn a_printed_row_keeps_its_print_when_it_moves() {
+    let lib = Lib::empty();
+    lib.add(&[POT_90, WICK]);
+    for i in ["0", "1"] {
+        lib.send("PATCH", &format!("/api/queue/{i}"), json!({ "revision": lib.revision(), "state": "printed" }));
+    }
+    let print = lib.queue()["rows"][0]["print"].clone();
+    assert!(print.is_string());
+    assert_eq!(lib.send("PATCH", "/api/queue/0", json!({ "revision": lib.revision(), "to": 1 })).0, 200);
+    let moved = &lib.queue()["rows"][1];
+    assert_eq!((&moved["model"], &moved["print"]), (&json!(POT_90), &print));
+}
+
+#[test]
 fn adding_a_model_whose_only_row_is_printed_queues_it_afresh() {
     let lib = Lib::empty();
     lib.add(&[POT_90]);

@@ -155,7 +155,7 @@ export interface PanelRow {
   /** The project's title, or a loose model's folder. */
   home: string;
   /** The groups down to the model's own, outermost first. */
-  path: string[];
+  path: Node[];
 }
 
 /** Printing first, then queued, printed last; otherwise the file's order. */
@@ -206,7 +206,7 @@ export function panelRows(library: Library, trees: (p: Project) => Tree, rows: r
         name: model?.name ?? name,
         project,
         home: project ? project.title : folder || "the folder's top level",
-        path: node ? pathTo(node).slice(1).map((n) => n.name) : [],
+        path: node ? pathTo(node).slice(1) : [],
       };
     })
     .sort((a, b) => rank(a) - rank(b));

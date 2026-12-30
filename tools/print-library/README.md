@@ -285,7 +285,8 @@ later stops parsing, it lists nothing, and the model shows again where its
 folder puts it.
 
 Since #933 the **print queue** docks on the right: one list in print order,
-each row showing its project and the groups down to its model, a quantity
+each row showing its project and the groups down to its model (the project
+and its top group are links), a quantity
 stepper, its state (a click cycles queued, printing, printed) and remove.
 Drag a row above or below another to change the order, across projects too,
 or focus its grip and press the up and down arrows. Printing sorts first and

@@ -596,8 +596,8 @@ export function App() {
           onRemove={queue.error ? undefined : (i, base) => quiet(queueWrite(() => removeRow(base, i)))}
           onClear={queue.error ? undefined : (base) => void quiet(queueWrite(() => clearPrinted(base)))}
           onVerdict={queue.error ? undefined : verdict}
-          projectHref={(p) => href({ project: p.id, group: null, model: null })}
-          onProject={(p) => go({ project: p.id, group: null, model: null })}
+          projectHref={(p, group) => href({ project: p.id, group, model: null })}
+          onProject={(p, group) => go({ project: p.id, group, model: null })}
           onModel={openModel}
           notice={queueNotice}
         />

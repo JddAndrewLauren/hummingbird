@@ -125,6 +125,11 @@ describe("moving a row", () => {
     expect(onChange.calls).toEqual([[0, { to: 2 }, "q1"]]);
     expect(container.querySelector(".carried, .drop-before, .drop-after")).toBeNull();
     await onChange.land();
+    // On a row's upper half it lands above that row.
+    fire("a", "dragstart");
+    fire("c", "drop", -5);
+    expect(onChange.calls[1]).toEqual([0, { to: 1 }, "q2"]);
+    await onChange.land();
   });
 
   it("moves with the grip's arrow keys, one write at a time, the grip keeping its focus", async () => {

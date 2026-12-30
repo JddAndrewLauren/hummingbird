@@ -130,7 +130,7 @@ describe("the queue's reading", () => {
 
   it("lists every project's rows together: printing first, printed last, else the file's order", () => {
     const list = panelRows(library, trees, rows);
-    expect(list.map((r) => [r.name, r.home, r.path.join(" › "), r.index])).toEqual([
+    expect(list.map((r) => [r.name, r.home, r.path.map((n) => n.name).join(" › "), r.index])).toEqual([
       ["drip-tray-v2", "Modular herb planter", "Self-watering › Drip tray › v2", 1],
       ["pot-90mm", "Modular herb planter", "Self-watering › Pot › 90 mm", 5],
       ["pot-110mm", "Modular herb planter", "Self-watering › Pot › 110 mm", 0],
@@ -142,7 +142,7 @@ describe("the queue's reading", () => {
     // ...unless its library.yaml entry places it in a group.
     const placed = { ...herb, tree: { ...herb.tree, missing: [{ path: `${dir}/saucer`, name: "Saucer", group: "pl" }] } };
     const [r] = panelRows({ ...library, projects: [placed] }, trees, [row(`${dir}/saucer`, 1, "queued", true)]);
-    expect([r.model, r.path]).toEqual([null, ["Plain"]]);
+    expect([r.model, r.path.map((n) => n.name)]).toEqual([null, ["Plain"]]);
   });
 
   it("keeps the rows of one model apart, each the same row wherever a move puts it", () => {
@@ -208,7 +208,7 @@ const panel = (q: Queue = queue, lib: Library = library) =>
       onRemove={async () => {}}
       onClear={() => {}}
       onVerdict={async () => {}}
-      projectHref={(p) => `?project=${p.id}`}
+      projectHref={(p, group) => `?project=${p.id}${group ? `&group=${group}` : ""}`}
       onProject={() => {}}
       onModel={() => {}}
     />,
@@ -224,8 +224,8 @@ describe("the panel", () => {
     expect(html).toContain("file is gone — kept in queue.yaml");
     // A gone model's group is still named.
     const placed = { ...herb, tree: { ...herb.tree, missing: [{ path: `${dir}/saucer`, name: "Saucer", group: "pl" }] } };
-    expect(panel(queue, { ...library, projects: [placed] })).toContain("</a> › Plain · file is gone");
-    expect(html).toMatch(/<a href="\?project=herb-planter">Modular herb planter<\/a> › Self-watering › Pot › 90 mm</);
+    expect(panel(queue, { ...library, projects: [placed] })).toContain(">Plain</a> · file is gone");
+    expect(html).toMatch(/<a href="\?project=herb-planter">Modular herb planter<\/a> › <a href="\?project=herb-planter&amp;group=sw">Self-watering<\/a> › Pot › 90 mm</);
   });
 
   it("says how long each row takes, its quantity included, and how long all that is left takes", () => {
