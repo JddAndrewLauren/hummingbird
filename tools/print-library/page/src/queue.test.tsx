@@ -1,6 +1,6 @@
 // The print queue on the page (#933): what is printable, what "Queue all"
-// adds, the panel's grouping and order, the header's count, and the
-// buttons on the cards. Server-rendered, so no DOM and no service.
+// adds, the panel's print order and where a dragged row lands, the header's
+// count, and the buttons on the cards. Server-rendered, so no DOM and no service.
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import { ModelCard } from "./ModelCard";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectPage } from "./ProjectPage";
 import { QueuePanel } from "./QueuePanel";
-import { isPrintable, leftToPrint, nextState, panelGroups, QueueContext, queueAll, rowFor, type Queue, type QueueApi, type Row } from "./queue";
+import { isPrintable, landing, leftToPrint, nextState, nudge, panelRows, QueueContext, queueAll, rowFor, type Queue, type QueueApi, type Row } from "./queue";
 import { joinTests } from "./test-prints";
 import { buildTree, nodeFor } from "./tree";
 
@@ -126,47 +126,84 @@ describe("the queue's reading", () => {
     }
   });
 
-  it("groups rows by project, sub-heads them by top-level group, printing first and printed last", () => {
-    const groups = panelGroups(library, trees, rows);
-    expect(groups.map((x) => x.key)).toEqual(["herb-planter", "cable-tidy"]);
-    const [h, c] = groups;
-    expect(h.subs.map((s) => s.group?.name ?? null)).toEqual(["Self-watering", "Plain", null]);
-    expect(h.subs[0].rows.map((r) => [r.name, r.row.state, r.rest.join(" › ")])).toEqual([
-      ["drip-tray-v2", "printing", "Drip tray › v2"],
-      ["pot-90mm", "printing", "Pot › 90 mm"],
-      ["pot-110mm", "queued", "Pot › 110 mm"],
+  const names = (rs: Row[], lib: Library = library) => panelRows(lib, trees, rs).map((r) => r.name);
+
+  it("lists every project's rows together: printing first, printed last, else the file's order", () => {
+    const list = panelRows(library, trees, rows);
+    expect(list.map((r) => [r.name, r.home, r.path.map((n) => n.name).join(" › "), r.index])).toEqual([
+      ["drip-tray-v2", "Modular herb planter", "Self-watering › Drip tray › v2", 1],
+      ["pot-90mm", "Modular herb planter", "Self-watering › Pot › 90 mm", 5],
+      ["pot-110mm", "Modular herb planter", "Self-watering › Pot › 110 mm", 0],
+      ["clip", "Cable tidy", "", 2],
+      // The missing row sits at its project's top level...
+      ["saucer", "Modular herb planter", "", 4],
+      ["pot-plain", "Modular herb planter", "Plain", 3],
     ]);
-    // The missing row sits at its project's top level, with no model...
-    expect(h.subs[2].rows.map((r) => [r.name, r.model, r.index])).toEqual([["saucer", null, 4]]);
     // ...unless its library.yaml entry places it in a group.
     const placed = { ...herb, tree: { ...herb.tree, missing: [{ path: `${dir}/saucer`, name: "Saucer", group: "pl" }] } };
-    const [p] = panelGroups({ ...library, projects: [placed] }, trees, [row(`${dir}/saucer`, 1, "queued", true)]);
-    expect(p.subs.map((s) => [s.group?.name, s.rows.map((r) => r.name)])).toEqual([["Plain", ["saucer"]]]);
-    expect(c.subs.map((s) => s.rows.map((r) => r.name))).toEqual([["clip"]]);
+    const [r] = panelRows({ ...library, projects: [placed] }, trees, [row(`${dir}/saucer`, 1, "queued", true)]);
+    expect([r.model, r.path.map((n) => n.name)]).toEqual([null, ["Plain"]]);
+  });
+
+  it("keeps the rows of one model apart, each the same row wherever a move puts it", () => {
+    const [printed, again, other] = [{ ...row("misc/cube", 1, "printed"), print: "p1" }, row("misc/cube"), { ...row("misc/cube", 1, "printed"), print: "p2" }];
+    const keys = (rs: Row[]) => new Map(panelRows(library, trees, rs).map((r) => [r.row, r.key]));
+    const before = keys([printed, again, other]);
+    expect(new Set(before.values()).size).toBe(3);
+    // Whatever order a move leaves them in, each keeps its key.
+    for (const rs of [[again, printed, other], [other, again, printed]]) expect(new Map([...keys(rs)])).toEqual(before);
+  });
+
+  it("lands a dragged row where it was dropped, past rows of other states between them in the file", () => {
+    // What the service does with `to`.
+    const moved = (from: number, to: number) => {
+      const next = [...rows];
+      next.splice(to, 0, ...next.splice(from, 1));
+      return next;
+    };
+    const list = panelRows(library, trees, rows);
+    const at = (name: string) => list.find((r) => r.name === name)!;
+    const drop = (name: string, over: string, after: boolean) => {
+      const to = landing(list, at(name), at(over), after);
+      return to === null ? null : names(moved(at(name).index, to));
+    };
+    expect(drop("saucer", "pot-110mm", false)).toEqual(["drip-tray-v2", "pot-90mm", "saucer", "pot-110mm", "clip", "pot-plain"]);
+    expect(drop("saucer", "pot-110mm", true)).toEqual(["drip-tray-v2", "pot-90mm", "pot-110mm", "saucer", "clip", "pot-plain"]);
+    expect(drop("pot-110mm", "saucer", true)).toEqual(["drip-tray-v2", "pot-90mm", "clip", "saucer", "pot-110mm", "pot-plain"]);
+    expect(drop("pot-110mm", "saucer", false)).toEqual(["drip-tray-v2", "pot-90mm", "clip", "pot-110mm", "saucer", "pot-plain"]);
+    expect(drop("pot-90mm", "drip-tray-v2", false)).toEqual(["pot-90mm", "drip-tray-v2", "pot-110mm", "clip", "saucer", "pot-plain"]);
+    // Where it already is, on itself, or among rows of another state: no move.
+    expect(drop("clip", "pot-110mm", true)).toBeNull();
+    expect(drop("clip", "saucer", false)).toBeNull();
+    expect(drop("clip", "clip", true)).toBeNull();
+    expect(drop("clip", "pot-90mm", true)).toBeNull();
+    expect(drop("clip", "pot-plain", false)).toBeNull();
+
+    expect(names(moved(2, nudge(list, at("clip"), -1)!))).toEqual(["drip-tray-v2", "pot-90mm", "clip", "pot-110mm", "saucer", "pot-plain"]);
+    expect(names(moved(2, nudge(list, at("clip"), 1)!))).toEqual(["drip-tray-v2", "pot-90mm", "pot-110mm", "saucer", "clip", "pot-plain"]);
+    expect([nudge(list, at("pot-110mm"), -1), nudge(list, at("saucer"), 1), nudge(list, at("pot-plain"), 1)]).toEqual([null, null, null]);
   });
 
   it("gives a row to the project whose scan lists its model, before the one its path names", () => {
     const moved = model("clip", null, ["stl"], "projects/cable-tidy");
     const owner = { ...herb, models: [...herb.models, moved] };
     const without = { ...cable, models: [] };
-    const [g] = panelGroups({ ...library, projects: [without, owner] }, trees, [row("projects/cable-tidy/clip")]);
-    expect(g.key).toBe("herb-planter");
+    const [r] = panelRows({ ...library, projects: [without, owner] }, trees, [row("projects/cable-tidy/clip")]);
+    expect(r.project?.id).toBe("herb-planter");
   });
 
-  it("puts a loose folder's model under its folder", () => {
-    const [f] = panelGroups(library, trees, [row("misc/cube")]);
-    expect([f.key, f.title, f.project, f.subs[0].rows[0].model?.name]).toEqual(["misc", "misc", null, "cube"]);
+  it("names a loose folder's model by its folder", () => {
+    const [r] = panelRows(library, trees, [row("misc/cube")]);
+    expect([r.home, r.project, r.model?.name]).toEqual(["misc", null, "cube"]);
   });
 });
 
-const panel = (folded: string[] = [], q: Queue = queue, lib: Library = library) =>
+const panel = (q: Queue = queue, lib: Library = library) =>
   renderToStaticMarkup(
     <QueuePanel
       library={lib}
       queue={q}
       trees={trees}
-      folded={new Set(folded)}
-      onFold={() => {}}
       onChange={async () => {}}
       onRemove={async () => {}}
       onClear={() => {}}
@@ -185,13 +222,15 @@ describe("the panel", () => {
     expect(html).toMatch(/class="q-row printed" data-queue-row="[^"]*pot-plain"/);
     expect(html).toMatch(/class="q-row queued missing" data-queue-row="[^"]*saucer"/);
     expect(html).toContain("file is gone — kept in queue.yaml");
-    expect(html).toMatch(/data-queue-sub="sw"[^>]*>.*Self-watering · 6/);
-    expect(html).toContain("5 printing · 2 queued · 1 printed");
+    // A gone model's group is still named.
+    const placed = { ...herb, tree: { ...herb.tree, missing: [{ path: `${dir}/saucer`, name: "Saucer", group: "pl" }] } };
+    expect(panel(queue, { ...library, projects: [placed] })).toContain(">Plain</a> · file is gone");
+    expect(html).toMatch(/<a href="\?project=herb-planter">Modular herb planter<\/a> › <a href="\?project=herb-planter&amp;group=sw">Self-watering<\/a> › Pot › 90 mm</);
   });
 
   it("says how long each row takes, its quantity included, and how long all that is left takes", () => {
     const timed = (r: Row, time: Row["time"]): Row => ({ ...r, time });
-    const html = panel([], {
+    const html = panel({
       ...queue,
       rows: [
         timed(rows[0], { state: "ready", seconds: 3_600, basis: "settings" }),
@@ -216,7 +255,7 @@ describe("the panel", () => {
     const test: Need = { id: "t1", kind: "test", text: "Fits", done: false, model: pot.path };
     const waiting = { ...herb, tree: { ...herb.tree, needs: [test, { id: "o1", kind: "other", text: "Measure", done: false }] } };
     const printed: Row = { ...row(pot.path, 1, "printed"), print: "p1", time: { state: "ready", seconds: 3_600, basis: "settings" } };
-    const html = panel([], { ...queue, rows: [printed] }, joinTests({ ...library, projects: [waiting] }));
+    const html = panel({ ...queue, rows: [printed] }, joinTests({ ...library, projects: [waiting] }));
     expect(html).toMatch(/data-time="ready"[^>]*>1h</);
     expect(html).toContain("Not ready — Measure");
     expect(html).toContain('data-queue-ask="t1"');
@@ -229,20 +268,19 @@ describe("the panel", () => {
     expect(areas.filter((area) => !template.match(/\w+/g)!.includes(area))).toEqual([]);
   });
 
-  it("keeps a folded project group folded: its header stays, its rows go", () => {
-    const html = panel(["herb-planter"]);
-    expect(html).toMatch(/data-queue-group="herb-planter" data-folded="true"/);
-    expect(html.match(/data-queue-row=/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="Expand Modular herb planter"');
+  it("lets no row be moved while the queue cannot be written", () => {
+    expect(panel().match(/draggable="true"/g)).toHaveLength(6);
+    const html = renderToStaticMarkup(<QueuePanel library={library} queue={queue} trees={trees} projectHref={() => "?"} onProject={() => {}} onModel={() => {}} />);
+    expect(html).not.toMatch(/draggable|Reorder/);
   });
 
   it("offers Clear printed only when a row is printed", () => {
     expect(panel()).not.toMatch(/<button[^>]*disabled=""[^>]*>Clear printed/);
-    expect(panel([], { ...queue, rows: rows.filter((r) => r.state !== "printed") })).toMatch(/<button[^>]*disabled=""[^>]*>Clear printed/);
+    expect(panel({ ...queue, rows: rows.filter((r) => r.state !== "printed") })).toMatch(/<button[^>]*disabled=""[^>]*>Clear printed/);
   });
 
   it("says when the queue cannot be read", () => {
-    expect(panel([], { revision: "x", error: "queue.yaml is version 7", rows: [] })).toContain("cannot be read — queue.yaml is version 7");
+    expect(panel({ revision: "x", error: "queue.yaml is version 7", rows: [] })).toContain("cannot be read — queue.yaml is version 7");
   });
 });
 

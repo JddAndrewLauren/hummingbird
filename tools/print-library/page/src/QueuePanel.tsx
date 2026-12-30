@@ -1,26 +1,25 @@
-// The print queue docked on the right (#933), as plan #924 records it: rows
-// grouped by project, each project group folding, sub-headed by the
-// model's top-level group, each row with its thumbnail, name, the rest of
-// its path, a quantity stepper, its state (a click cycles queued, printing,
-// printed) and remove. Printing sorts first and printed last, struck
-// through; "Clear printed" removes the printed rows. A row whose model file
-// is gone is kept and says so. While a row's write is in flight its
-// controls are disabled, so a second click cannot race the first.
+// The print queue docked on the right (#933): one list in print order, each
+// row with its thumbnail, name, project and the groups down to it, a
+// quantity stepper, its state (a click cycles queued, printing, printed)
+// and remove. Printing sorts first and printed last, struck through; "Clear
+// printed" removes the printed rows. A row whose model file is gone is kept
+// and says so. While a row's write is in flight its controls are disabled,
+// so a second click cannot race the first.
+// A row is dragged above or below another in the same part of the list, or
+// moved with the arrow keys on its grip; one move is written at a time, and
+// a drag names the queue as it was drawn when it began.
 // Since #953 a row whose model has unmet needs says it is not ready, and
 // what it waits for (`needs.ts`). Since #955 a printed row asks whether it
 // passed, once for each test need still waiting on that print.
 // Each row says how long it takes to print, its quantity included, and the
 // header how long everything left takes; `~` marks a time from stock
 // settings, not the file's own.
-// Pure: it draws what it is given; the folded groups are the caller's, so
-// they stay folded while the queue is written and redrawn.
-import { ChevronDown, ChevronRight, FileX2, Hourglass, Minus, Plus, X } from "lucide-react";
-import { useState } from "react";
-import { KindIcon } from "./kinds";
+// It draws what it is given; only what is being dragged is its own.
+import { FileX2, GripVertical, Hourglass, Minus, Plus, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { Library, Model, Project } from "./library";
 import { holding, needText, type Held } from "./needs";
-import { StatusPill } from "./ProjectCard";
-import { leftToPrint, nextState, panelGroups, timeLeft, type PanelRow, type Queue, type State } from "./queue";
+import { canLand, landing, leftToPrint, nextState, nudge, panelRows, timeLeft, type PanelRow, type Queue, type RowChange } from "./queue";
 import { count, printTime } from "./format";
 import { Verdict } from "./TestPrint";
 import { liveTests, waits, type SetTest } from "./test-prints";
@@ -31,13 +30,10 @@ export interface QueuePanelProps {
   library: Library;
   queue: Queue;
   trees: (p: Project) => Tree;
-  /** The project groups folded shut, by key. */
-  folded: ReadonlySet<string>;
-  onFold: (key: string) => void;
   /** Absent, nothing is editable (the file cannot be read). */
   /** Each resolves once its write has landed or been refused, and is
    * handed the revision of the queue drawn when it was clicked. */
-  onChange?: (index: number, change: { qty?: number; state?: State }, base: string) => Promise<void>;
+  onChange?: (index: number, change: RowChange, base: string) => Promise<void>;
   onRemove?: (index: number, base: string) => Promise<void>;
   onClear?: (base: string) => void;
   /** Says whether a test print passed (#955). */
@@ -48,25 +44,77 @@ export interface QueuePanelProps {
   notice?: string | null;
 }
 
-/** The tally's order: what is on the printer first. */
-const ORDER = ["printing", "queued", "printed"];
 const plain = (e: React.MouseEvent) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
 
-export function QueuePanel({ library, queue, trees, folded, onFold, onChange, onRemove, onClear, onVerdict, projectHref, onProject, onModel, notice = null }: QueuePanelProps) {
-  const groups = panelGroups(library, trees, queue.rows);
+export function QueuePanel({ library, queue, trees, onChange, onRemove, onClear, onVerdict, projectHref, onProject, onModel, notice = null }: QueuePanelProps) {
+  const list = panelRows(library, trees, queue.rows);
+  const homes = new Set(list.map((r) => r.project?.id ?? r.home)).size;
   const tests = liveTests(library);
   const left = timeLeft(queue.rows);
-  const link = (p: Project, group: string | null) => (e: React.MouseEvent) => {
-    if (!plain(e)) return;
-    e.preventDefault();
-    onProject(p, group);
+  /** The row being dragged, and the queue it was picked up from. */
+  const [carried, setCarried] = useState<{ r: PanelRow; base: string } | null>(null);
+  const [over, setOver] = useState<{ key: string; after: boolean } | null>(null);
+  /** The row whose move is being written, by key. */
+  const [moving, setMoving] = useState<string | null>(null);
+  const move = (r: PanelRow, to: number | null, base: string) => {
+    if (!onChange || to === null || moving !== null) return;
+    setMoving(r.key);
+    onChange(r.index, { to }, base).finally(() => setMoving(null));
+  };
+  const letGo = () => {
+    setCarried(null);
+    setOver(null);
+  };
+  // A row taken away while it is dragged never says its drag ended.
+  const lost = carried !== null && (!onChange || !list.some((r) => r.key === carried.r.key));
+  useEffect(() => {
+    if (lost) letGo();
+  }, [lost]);
+  const below = (e: React.DragEvent) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    return e.clientY > box.top + box.height / 2;
+  };
+  /** What makes a row carriable, and a place to land while one is carried. */
+  const dragProps = (r: PanelRow): RowDrag | undefined => {
+    if (!onChange) return undefined;
+    const lands = carried !== null && canLand(carried.r, r);
+    return {
+      mark: carried?.r.key === r.key ? " carried" : lands && over?.key === r.key ? (over.after ? " drop-after" : " drop-before") : "",
+      onNudge: (by) => move(r, nudge(list, r, by), queue.revision),
+      moving: moving === r.key,
+      props: {
+        draggable: true,
+        onDragStart: (e) => {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", r.name);
+          setCarried({ r, base: queue.revision });
+        },
+        onDragEnd: letGo,
+        ...(lands && {
+          onDragOver: (e: React.DragEvent) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            const after = below(e);
+            if (over?.key !== r.key || over.after !== after) setOver({ key: r.key, after });
+          },
+          onDragLeave: (e: React.DragEvent) => {
+            if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setOver(null);
+          },
+          onDrop: (e: React.DragEvent) => {
+            e.preventDefault();
+            move(carried.r, landing(list, carried.r, r, below(e)), carried.base);
+            letGo();
+          },
+        }),
+      },
+    };
   };
   return (
     <aside className="queue" aria-label="Print queue" data-queue>
       <header className="queue-head">
         <h2>Print queue</h2>
         <span className="hb-meta">
-          {`${leftToPrint(queue.rows)} to print · ${count(groups.length, "project")}`}
+          {`${leftToPrint(queue.rows)} to print · ${count(homes, "project")}`}
         </span>
         {left.seconds > 0 && (
           <span className="hb-meta" data-time-left>
@@ -84,44 +132,14 @@ export function QueuePanel({ library, queue, trees, folded, onFold, onChange, on
           queue.yaml cannot be read — {queue.error}. Nothing is written to it until it is fixed by hand.
         </p>
       )}
-      {groups.length === 0 && !queue.error && <p className="empty queue-empty">Nothing queued. Open a project and add a model.</p>}
-      {groups.map((g) => {
-        const shut = folded.has(g.key);
-        const all = g.subs.flatMap((s) => s.rows);
-        const tally = ORDER.filter((s) => all.some((r) => r.row.state === s)).map((s) => `${all.filter((r) => r.row.state === s).reduce((n, r) => n + r.row.qty, 0)} ${s}`);
-        return (
-          <section key={g.key} className="card q-group" data-queue-group={g.key} data-folded={shut || undefined}>
-            <header>
-              <button type="button" className="iconbtn sm" onClick={() => onFold(g.key)} aria-expanded={!shut} title={shut ? "Expand" : "Collapse"} aria-label={`${shut ? "Expand" : "Collapse"} ${g.title}`}>
-                {shut ? <ChevronRight size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
-              </button>
-              {g.project ? (
-                <a href={projectHref(g.project, null)} onClick={link(g.project, null)}>
-                  {g.title}
-                </a>
-              ) : (
-                <span className="path">{g.title}</span>
-              )}
-              {g.project && <StatusPill status={g.project.status} />}
-              <span className="hb-meta tally">{tally.join(" · ")}</span>
-            </header>
-            {!shut &&
-              g.subs.map((s) => (
-                <div key={s.group?.id ?? ""} className="q-sub-block">
-                  {s.group && g.project && (
-                    <a className="q-sub hb-meta" href={projectHref(g.project, s.group.id)} onClick={link(g.project, s.group.id)} data-queue-sub={s.group.id}>
-                      <KindIcon kind={s.group.kind} size={13} />
-                      {`${s.group.name} · ${s.rows.reduce((n, r) => n + r.row.qty, 0)}`}
-                    </a>
-                  )}
-                  {s.rows.map((r) => (
-                    <QueueRow key={r.index} r={r} held={g.project && r.model ? holding(trees(g.project), r.model) : []} base={queue.revision} onChange={onChange} onRemove={onRemove} onModel={onModel} asks={onVerdict && tests.filter((t) => waits(t.need, r.row))} onVerdict={onVerdict} />
-                  ))}
-                </div>
-              ))}
-          </section>
-        );
-      })}
+      {list.length === 0 && !queue.error && <p className="empty queue-empty">Nothing queued. Open a project and add a model.</p>}
+      {list.length > 0 && (
+        <section className="card q-list" aria-label="In print order">
+          {list.map((r) => (
+            <QueueRow key={r.key} r={r} held={r.project && r.model ? holding(trees(r.project), r.model) : []} base={queue.revision} drag={dragProps(r)} projectHref={projectHref} onProject={onProject} onChange={onChange} onRemove={onRemove} onModel={onModel} asks={onVerdict && tests.filter((t) => waits(t.need, r.row))} onVerdict={onVerdict} />
+          ))}
+        </section>
+      )}
       <footer>
         <button type="button" className="btn sm" disabled={!onClear || !queue.rows.some((r) => r.state === "printed")} onClick={() => onClear?.(queue.revision)}>
           Clear printed
@@ -153,18 +171,59 @@ function RowTime({ row: { time, qty } }: { row: PanelRow["row"] }) {
   );
 }
 
-function QueueRow({ r, held, base, onChange, onRemove, onModel, asks = [], onVerdict }: { r: PanelRow; asks?: readonly SetTest[]; onVerdict?: QueuePanelProps["onVerdict"]; held: readonly Held[]; base: string; onChange?: QueuePanelProps["onChange"]; onRemove?: QueuePanelProps["onRemove"]; onModel: (m: Model) => void }) {
-  const { row, model, index } = r;
-  const [busy, setBusy] = useState(false);
+/** A row's part in dragging: its class while one is carried, its handlers,
+ * and the grip's arrow keys. */
+interface RowDrag {
+  mark: string;
+  /** Its move is being written: its other controls wait. */
+  moving: boolean;
+  onNudge: (by: -1 | 1) => void;
+  props: React.HTMLAttributes<HTMLDivElement>;
+}
+
+function QueueRow({ r, held, base, drag, projectHref, onProject, onChange, onRemove, onModel, asks = [], onVerdict }: { r: PanelRow; drag?: RowDrag; projectHref: QueuePanelProps["projectHref"]; onProject: QueuePanelProps["onProject"]; asks?: readonly SetTest[]; onVerdict?: QueuePanelProps["onVerdict"]; held: readonly Held[]; base: string; onChange?: QueuePanelProps["onChange"]; onRemove?: QueuePanelProps["onRemove"]; onModel: (m: Model) => void }) {
+  const { row, model, index, project } = r;
+  const [writing, setBusy] = useState(false);
+  const busy = writing || !!drag?.moving;
   const run = (write: () => Promise<void>) => {
     setBusy(true);
     write().finally(() => setBusy(false));
   };
-  const change = onChange && !busy ? (c: { qty?: number; state?: State }) => run(() => onChange(index, c, base)) : null;
+  const change = onChange && !busy ? (c: RowChange) => run(() => onChange(index, c, base)) : null;
   const remove = onRemove && !busy ? () => run(() => onRemove(index, base)) : null;
-  const sub = row.missing ? "file is gone — kept in queue.yaml" : r.rest.join(" › ") || (model ? model.formats.map((f) => f.ext.toUpperCase()).join(" · ") : "");
+  const [top, ...rest] = r.path;
+  const link = (p: Project, group: string | null, text: string) => (
+    <a
+      href={projectHref(p, group)}
+      onClick={(e) => {
+        if (!plain(e)) return;
+        e.preventDefault();
+        onProject(p, group);
+      }}
+    >
+      {text}
+    </a>
+  );
+  const sub = rest.map((n) => ` › ${n.name}`).join("") + (row.missing ? " · file is gone — kept in queue.yaml" : "");
   return (
-    <div className={`q-row ${row.state}${row.missing ? " missing" : ""}`} data-queue-row={row.model} data-state={row.state}>
+    <div className={`q-row ${row.state}${row.missing ? " missing" : ""}${drag?.mark ?? ""}`} data-queue-row={row.model} data-state={row.state} {...drag?.props} draggable={drag && !busy}>
+      {drag && (
+        // Not a <button>: Firefox starts no drag from one.
+        <span
+          className="grip"
+          role="button"
+          tabIndex={0}
+          title="Drag to reorder, or press the up and down arrows"
+          aria-label={`Reorder ${r.name}: up and down arrows move it`}
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+            e.preventDefault();
+            if (!busy) drag.onNudge(e.key === "ArrowUp" ? -1 : 1);
+          }}
+        >
+          <GripVertical size={14} aria-hidden />
+        </span>
+      )}
       {model ? (
         <button type="button" className="q-thumb" onClick={() => onModel(model)} title={`Open ${r.name}`} aria-label={`Open ${r.name}`}>
           <Thumb model={model} />
@@ -177,7 +236,9 @@ function QueueRow({ r, held, base, onChange, onRemove, onModel, asks = [], onVer
         </div>
       )}
       <span className="n">{r.name}</span>
-      <span className="hb-meta sub" title={sub}>
+      <span className="hb-meta sub">
+        {project ? link(project, null, r.home) : r.home}
+        {project && top && <> › {link(project, top.id, top.name)}</>}
         {sub}
       </span>
       {held.length > 0 && (

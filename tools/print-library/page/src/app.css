@@ -354,23 +354,26 @@ a.chip .hb-meta { color: var(--text-muted); }
 .queue .notice { margin: 0; }
 .queue-empty { font: var(--type-body-sm); }
 .iconbtn[disabled] { color: var(--text-muted); cursor: not-allowed; background: transparent; }
-.q-group { overflow: hidden; }
-.q-group > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 10px 12px 10px 6px; }
-.q-group > header a, .q-group > header .path { flex: 1; min-width: 0; font: var(--type-h3); color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; }
-.q-group > header a:hover { color: var(--text-link); }
-.q-group > header .tally { flex-basis: 100%; padding-left: 36px; }
-.q-sub { display: flex; align-items: center; gap: 6px; padding: 8px 12px 6px; border-top: 1px solid var(--border-subtle); background: var(--surface-quiet);
-  color: var(--text-secondary); text-decoration: none; }
-a.q-sub:hover { color: var(--text-link); }
+.q-list { overflow: hidden; }
 .q-row { display: grid; grid-template-columns: 44px auto minmax(0, 1fr) auto; grid-template-areas: "t n n x" "t s s s" "t q tm st"; gap: 4px 8px; align-items: center;
-  padding: 10px 8px 10px 12px; border-top: 1px solid var(--border-subtle); }
-.q-sub + .q-row { border-top: 0; }
+  position: relative; padding: 10px 8px 10px 16px; border-top: 1px solid var(--border-subtle); }
+.q-row:first-child { border-top: 0; }
+/* Reordering: the grip sits in the row's left padding, and a line marks
+   the edge the dragged row would land on. */
+.q-row .grip { position: absolute; inset: 0 auto 0 0; width: 16px; display: grid; place-items: center; color: var(--text-muted); cursor: grab; }
+.q-row .grip:hover { color: var(--text-primary); }
+.q-row .grip:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--text-brand); }
+.q-row.carried { background: var(--surface-quiet); outline: 1px dashed var(--border-strong); outline-offset: -1px; }
+.q-row.drop-before { box-shadow: inset 0 2px 0 var(--text-brand); }
+.q-row.drop-after { box-shadow: inset 0 -2px 0 var(--text-brand); }
 .q-thumb { grid-area: t; align-self: start; width: 44px; padding: 0; border: 0; background: none; border-radius: var(--radius-sm); overflow: hidden; }
 .q-thumb .thumb { border-radius: var(--radius-sm); }
 .q-thumb .thumb .none .hb-meta { display: none; }
 button.q-thumb:focus-visible { outline: none; box-shadow: var(--ring-focus); }
 .q-row .n { grid-area: n; font: var(--weight-semibold) var(--size-body-sm)/1.25 var(--font-sans); overflow-wrap: anywhere; }
-.q-row .sub { grid-area: s; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-row .sub { grid-area: s; overflow-wrap: anywhere; }
+.q-row .sub a { color: var(--text-secondary); text-decoration: none; }
+.q-row .sub a:hover { color: var(--text-link); }
 .q-row .qty { grid-area: q; display: inline-flex; align-items: center; gap: 2px; }
 .q-row .qty b { min-width: 18px; text-align: center; font: var(--type-body-strong); }
 .q-row .qty button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--border-default); border-radius: var(--radius-sm);

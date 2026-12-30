@@ -93,7 +93,8 @@
 //!   `{"queue": <the queue, read afresh>}`. Each row carries its print time
 //!   (`crate::print_time`). The rules are `crate::queue`'s:
 //!   - `POST /api/queue` `{revision, models: [stem, ...]}` adds;
-//!   - `PATCH /api/queue/<index>` `{revision, qty?, state?}`;
+//!   - `PATCH /api/queue/<index>` `{revision, qty?, state?, to?}`, `to`
+//!     being the index the row moves to;
 //!   - `DELETE /api/queue/<index>` `{revision}`;
 //!   - `POST /api/queue/clear-printed` `{revision}`.
 //!

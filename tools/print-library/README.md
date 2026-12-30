@@ -284,11 +284,13 @@ placed in a project) is shown and counted there. If that project's file
 later stops parsing, it lists nothing, and the model shows again where its
 folder puts it.
 
-Since #933 the **print queue** docks on the right. Rows are grouped by
-project (each group folds, and stays folded while the queue is written),
-sub-headed by the model's top-level group, each showing the rest of its
-path, a quantity stepper, its state (a click cycles queued, printing,
-printed) and remove; printing sorts first and printed last, struck
+Since #933 the **print queue** docks on the right: one list in print order,
+each row showing its project and the groups down to its model (the project
+and its top group are links), a quantity
+stepper, its state (a click cycles queued, printing, printed) and remove.
+Drag a row above or below another to change the order, across projects too,
+or focus its grip and press the up and down arrows. Printing sorts first and
+printed last, so a row moves only among those of its own state; printed is struck
 through, and "Clear printed" removes the printed rows. A printable model's
 card and its viewer carry "Add to queue" (once queued it says so, and adds
 one more); a group's page, and a project's top level, carry "Queue all N"
@@ -531,7 +533,8 @@ The routes:
 - `GET /api/picture/<path>`: the picture a 3MF in the synced model folder
   carries, confined like the file route.
 - `GET /api/queue` and its writes (#933): `POST /api/queue` `{revision,
-  models}` adds, `PATCH /api/queue/<index>` `{revision, qty?, state?}`,
+  models}` adds, `PATCH /api/queue/<index>` `{revision, qty?, state?, to?}`
+  (`to` is the index the row moves to),
   `DELETE /api/queue/<index>` `{revision}` and `POST
   /api/queue/clear-printed` `{revision}`. Each row carries its print
   `time`. Each write answers the queue read afresh; the statuses are the group writes'.
@@ -590,7 +593,7 @@ is empty; the first add writes it. Version 1:
 
 ```yaml
 version: 1                # required; another version is not read
-rows:                     # in the order they were added; never ordered by hand
+rows:                     # in print order; a new row goes last, the page moves them
   - model: projects/example/models/box-85mm   # repo-relative stem, as in library.yaml
     qty: 1                # 1 to 999
     state: queued         # queued | printing | printed

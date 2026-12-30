@@ -137,6 +137,36 @@ fn adding_changing_cycling_and_removing_each_persist_across_a_restart() {
 }
 
 #[test]
+fn a_row_moves_to_the_index_named_and_the_others_keep_their_order() {
+    let lib = Lib::empty();
+    lib.add(&[POT_90, WICK, CUBE]);
+    let models = || lib.rows().into_iter().map(|r| r.0).collect::<Vec<_>>();
+    let (status, json) = lib.send("PATCH", "/api/queue/0", json!({ "revision": lib.revision(), "to": 2 }));
+    assert_eq!(status, 200, "{json}");
+    assert_eq!(json["queue"]["rows"][2]["model"], POT_90);
+    assert_eq!(models(), [WICK, CUBE, POT_90]);
+    assert_eq!(lib.send("PATCH", "/api/queue/1", json!({ "revision": lib.revision(), "to": 0 })).0, 200);
+    assert_eq!(models(), [CUBE, WICK, POT_90]);
+    // A place past the end is no row, and nothing is written.
+    assert_eq!(lib.send("PATCH", "/api/queue/0", json!({ "revision": lib.revision(), "to": 3 })).0, 404);
+    assert_eq!(models(), [CUBE, WICK, POT_90]);
+}
+
+#[test]
+fn a_printed_row_keeps_its_print_when_it_moves() {
+    let lib = Lib::empty();
+    lib.add(&[POT_90, WICK]);
+    for i in ["0", "1"] {
+        lib.send("PATCH", &format!("/api/queue/{i}"), json!({ "revision": lib.revision(), "state": "printed" }));
+    }
+    let print = lib.queue()["rows"][0]["print"].clone();
+    assert!(print.is_string());
+    assert_eq!(lib.send("PATCH", "/api/queue/0", json!({ "revision": lib.revision(), "to": 1 })).0, 200);
+    let moved = &lib.queue()["rows"][1];
+    assert_eq!((&moved["model"], &moved["print"]), (&json!(POT_90), &print));
+}
+
+#[test]
 fn adding_a_model_whose_only_row_is_printed_queues_it_afresh() {
     let lib = Lib::empty();
     lib.add(&[POT_90]);
@@ -217,6 +247,7 @@ fn a_write_against_a_queue_that_changed_on_disk_is_refused_and_writes_nothing() 
     let attempts = [
         ("POST", "/api/queue", json!({ "revision": stale, "models": [POT_90] })),
         ("PATCH", "/api/queue/0", json!({ "revision": stale, "qty": 9 })),
+        ("PATCH", "/api/queue/0", json!({ "revision": stale, "to": 1 })),
         ("DELETE", "/api/queue/0", json!({ "revision": stale })),
         ("POST", "/api/queue/clear-printed", json!({ "revision": stale })),
     ];
