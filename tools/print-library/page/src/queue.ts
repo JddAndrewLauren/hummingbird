@@ -192,12 +192,15 @@ export function panelRows(library: Library, trees: (p: Project) => Tree, rows: r
       // A missing row takes the group its library.yaml entry names, if any.
       const placed = model ? model.group : (project?.tree.missing.find((m) => m.path === row.model)?.group ?? null);
       const node = project && placed ? trees(project).byId.get(placed) : undefined;
-      // A model can have a printed row beside its unprinted one.
-      const nth = seen.get(row.model) ?? 0;
-      seen.set(row.model, nth + 1);
+      // A model can have printed rows beside its unprinted one, and a move
+      // can cross them in the file: a print goes by its id, and only rows
+      // alike in all but place are told apart by their order.
+      const kin = `${row.model}#${open(row) ? "open" : (row.print ?? "printed")}`;
+      const nth = seen.get(kin) ?? 0;
+      seen.set(kin, nth + 1);
       return {
         index,
-        key: `${row.model}#${nth}`,
+        key: `${kin}#${nth}`,
         row,
         model,
         name: model?.name ?? name,

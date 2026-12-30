@@ -1,6 +1,6 @@
 // The print queue on the page (#933): what is printable, what "Queue all"
-// adds, the panel's grouping and order, the header's count, and the
-// buttons on the cards. Server-rendered, so no DOM and no service.
+// adds, the panel's print order and where a dragged row lands, the header's
+// count, and the buttons on the cards. Server-rendered, so no DOM and no service.
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -145,12 +145,13 @@ describe("the queue's reading", () => {
     expect([r.model, r.path]).toEqual([null, ["Plain"]]);
   });
 
-  it("keeps two rows of one model apart, whatever is added after them", () => {
-    const two = [row("misc/cube", 1, "printed"), row("misc/cube")];
-    expect(panelRows(library, trees, two).map((r) => [r.key, r.index])).toEqual([
-      ["misc/cube#1", 1],
-      ["misc/cube#0", 0],
-    ]);
+  it("keeps the rows of one model apart, each the same row wherever a move puts it", () => {
+    const [printed, again, other] = [{ ...row("misc/cube", 1, "printed"), print: "p1" }, row("misc/cube"), { ...row("misc/cube", 1, "printed"), print: "p2" }];
+    const keys = (rs: Row[]) => new Map(panelRows(library, trees, rs).map((r) => [r.row, r.key]));
+    const before = keys([printed, again, other]);
+    expect(new Set(before.values()).size).toBe(3);
+    // Whatever order a move leaves them in, each keeps its key.
+    for (const rs of [[again, printed, other], [other, again, printed]]) expect(new Map([...keys(rs)])).toEqual(before);
   });
 
   it("lands a dragged row where it was dropped, past rows of other states between them in the file", () => {
@@ -221,6 +222,9 @@ describe("the panel", () => {
     expect(html).toMatch(/class="q-row printed" data-queue-row="[^"]*pot-plain"/);
     expect(html).toMatch(/class="q-row queued missing" data-queue-row="[^"]*saucer"/);
     expect(html).toContain("file is gone — kept in queue.yaml");
+    // A gone model's group is still named.
+    const placed = { ...herb, tree: { ...herb.tree, missing: [{ path: `${dir}/saucer`, name: "Saucer", group: "pl" }] } };
+    expect(panel(queue, { ...library, projects: [placed] })).toContain("</a> › Plain · file is gone");
     expect(html).toMatch(/<a href="\?project=herb-planter">Modular herb planter<\/a> › Self-watering › Pot › 90 mm</);
   });
 

@@ -363,7 +363,7 @@ a.chip .hb-meta { color: var(--text-muted); }
 .q-row .grip { position: absolute; inset: 0 auto 0 0; width: 16px; display: grid; place-items: center; color: var(--text-muted); cursor: grab; }
 .q-row .grip:hover { color: var(--text-primary); }
 .q-row .grip:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--text-brand); }
-.q-row.carried { opacity: 0.5; }
+.q-row.carried { background: var(--surface-quiet); outline: 1px dashed var(--border-strong); outline-offset: -1px; }
 .q-row.drop-before { box-shadow: inset 0 2px 0 var(--text-brand); }
 .q-row.drop-after { box-shadow: inset 0 -2px 0 var(--text-brand); }
 .q-thumb { grid-area: t; align-self: start; width: 44px; padding: 0; border: 0; background: none; border-radius: var(--radius-sm); overflow: hidden; }

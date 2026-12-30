@@ -16,7 +16,7 @@
 // settings, not the file's own.
 // It draws what it is given; only what is being dragged is its own.
 import { FileX2, GripVertical, Hourglass, Minus, Plus, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Library, Model, Project } from "./library";
 import { holding, needText, type Held } from "./needs";
 import { canLand, landing, leftToPrint, nextState, nudge, panelRows, timeLeft, type PanelRow, type Queue, type RowChange } from "./queue";
@@ -54,16 +54,22 @@ export function QueuePanel({ library, queue, trees, onChange, onRemove, onClear,
   /** The row being dragged, and the queue it was picked up from. */
   const [carried, setCarried] = useState<{ r: PanelRow; base: string } | null>(null);
   const [over, setOver] = useState<{ key: string; after: boolean } | null>(null);
-  const moving = useRef(false);
-  const move = (index: number, to: number | null, base: string) => {
-    if (!onChange || to === null || moving.current) return;
-    moving.current = true;
-    onChange(index, { to }, base).finally(() => (moving.current = false));
+  /** The row whose move is being written, by key. */
+  const [moving, setMoving] = useState<string | null>(null);
+  const move = (r: PanelRow, to: number | null, base: string) => {
+    if (!onChange || to === null || moving !== null) return;
+    setMoving(r.key);
+    onChange(r.index, { to }, base).finally(() => setMoving(null));
   };
   const letGo = () => {
     setCarried(null);
     setOver(null);
   };
+  // A row taken away while it is dragged never says its drag ended.
+  const lost = carried !== null && (!onChange || !list.some((r) => r.key === carried.r.key));
+  useEffect(() => {
+    if (lost) letGo();
+  }, [lost]);
   const below = (e: React.DragEvent) => {
     const box = e.currentTarget.getBoundingClientRect();
     return e.clientY > box.top + box.height / 2;
@@ -74,7 +80,8 @@ export function QueuePanel({ library, queue, trees, onChange, onRemove, onClear,
     const lands = carried !== null && canLand(carried.r, r);
     return {
       mark: carried?.r.key === r.key ? " carried" : lands && over?.key === r.key ? (over.after ? " drop-after" : " drop-before") : "",
-      onNudge: (by) => move(r.index, nudge(list, r, by), queue.revision),
+      onNudge: (by) => move(r, nudge(list, r, by), queue.revision),
+      moving: moving === r.key,
       props: {
         draggable: true,
         onDragStart: (e) => {
@@ -95,7 +102,7 @@ export function QueuePanel({ library, queue, trees, onChange, onRemove, onClear,
           },
           onDrop: (e: React.DragEvent) => {
             e.preventDefault();
-            move(carried.r.index, landing(list, carried.r, r, below(e)), carried.base);
+            move(carried.r, landing(list, carried.r, r, below(e)), carried.base);
             letGo();
           },
         }),
@@ -168,22 +175,25 @@ function RowTime({ row: { time, qty } }: { row: PanelRow["row"] }) {
  * and the grip's arrow keys. */
 interface RowDrag {
   mark: string;
+  /** Its move is being written: its other controls wait. */
+  moving: boolean;
   onNudge: (by: -1 | 1) => void;
   props: React.HTMLAttributes<HTMLDivElement>;
 }
 
 function QueueRow({ r, held, base, drag, projectHref, onProject, onChange, onRemove, onModel, asks = [], onVerdict }: { r: PanelRow; drag?: RowDrag; projectHref: QueuePanelProps["projectHref"]; onProject: QueuePanelProps["onProject"]; asks?: readonly SetTest[]; onVerdict?: QueuePanelProps["onVerdict"]; held: readonly Held[]; base: string; onChange?: QueuePanelProps["onChange"]; onRemove?: QueuePanelProps["onRemove"]; onModel: (m: Model) => void }) {
   const { row, model, index, project } = r;
-  const [busy, setBusy] = useState(false);
+  const [writing, setBusy] = useState(false);
+  const busy = writing || !!drag?.moving;
   const run = (write: () => Promise<void>) => {
     setBusy(true);
     write().finally(() => setBusy(false));
   };
   const change = onChange && !busy ? (c: RowChange) => run(() => onChange(index, c, base)) : null;
   const remove = onRemove && !busy ? () => run(() => onRemove(index, base)) : null;
-  const sub = row.missing ? "file is gone — kept in queue.yaml" : r.path.join(" › ");
+  const sub = r.path.map((n) => ` › ${n}`).join("") + (row.missing ? " · file is gone — kept in queue.yaml" : "");
   return (
-    <div className={`q-row ${row.state}${row.missing ? " missing" : ""}${drag?.mark ?? ""}`} data-queue-row={row.model} data-state={row.state} {...drag?.props}>
+    <div className={`q-row ${row.state}${row.missing ? " missing" : ""}${drag?.mark ?? ""}`} data-queue-row={row.model} data-state={row.state} {...drag?.props} draggable={drag && !busy}>
       {drag && (
         // Not a <button>: Firefox starts no drag from one.
         <span
@@ -195,7 +205,7 @@ function QueueRow({ r, held, base, drag, projectHref, onProject, onChange, onRem
           onKeyDown={(e) => {
             if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
             e.preventDefault();
-            drag.onNudge(e.key === "ArrowUp" ? -1 : 1);
+            if (!busy) drag.onNudge(e.key === "ArrowUp" ? -1 : 1);
           }}
         >
           <GripVertical size={14} aria-hidden />
@@ -228,7 +238,7 @@ function QueueRow({ r, held, base, drag, projectHref, onProject, onChange, onRem
         ) : (
           r.home
         )}
-        {sub && `${row.missing ? " · " : " › "}${sub}`}
+        {sub}
       </span>
       {held.length > 0 && (
         <span className="held" data-held={held.length} title={held.map((h) => `${needText(h.need)} (${h.where.name})`).join("\n")}>

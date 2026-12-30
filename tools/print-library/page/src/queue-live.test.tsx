@@ -147,6 +147,62 @@ describe("moving a row", () => {
   });
 });
 
+describe("moving a row beside what else can happen to it", () => {
+  const rowsOf = (revision: string, rows: Queue["rows"]): Queue => ({ revision, error: null, rows });
+  const r = (n: string, state = "queued") => ({ model: `misc/${n}`, qty: 1, state, missing: true });
+  const setup = () => {
+    mount();
+    const onChange = held();
+    const draw = (q: Queue) => act(() => root!.render(<QueuePanel library={library} queue={q} trees={(p) => buildTree(p)} onChange={onChange.fn} projectHref={() => "?"} onProject={() => {}} onModel={() => {}} />));
+    const at = (n: string, state = "queued") => container.querySelector<HTMLElement>(`[data-queue-row="misc/${n}"][data-state="${state}"]`)!;
+    const press = (n: string, key: string) => act(() => void at(n).querySelector(".grip")!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    const fire = (el: HTMLElement, type: string) => {
+      const e = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(e, { clientY: 5, dataTransfer: { setData: () => {} } });
+      act(() => void el.dispatchEvent(e));
+      return e;
+    };
+    return { onChange, draw, at, press, fire };
+  };
+
+  it("keeps the focus on a reprint moved past its own printed row", async () => {
+    const { onChange, draw, at, press } = setup();
+    draw(rowsOf("q1", [r("b"), r("c"), r("a", "printed"), r("a")]));
+    at("a").querySelector<HTMLElement>(".grip")!.focus();
+    press("a", "ArrowUp");
+    expect(onChange.calls).toEqual([[3, { to: 1 }, "q1"]]);
+    draw(rowsOf("q2", [r("b"), r("a"), r("c"), r("a", "printed")]));
+    await onChange.land();
+    expect(document.activeElement).toBe(at("a").querySelector(".grip"));
+  });
+
+  it("forgets a drag whose row was taken away", () => {
+    const { draw, at, fire } = setup();
+    draw(rowsOf("q1", [r("a"), r("b"), r("c")]));
+    fire(at("a"), "dragstart");
+    expect(fire(at("c"), "dragover").defaultPrevented).toBe(true);
+    draw(rowsOf("q2", [r("b"), r("c")]));
+    expect(fire(at("c"), "dragover").defaultPrevented).toBe(false);
+    draw(rowsOf("q3", [r("a"), r("b"), r("c")]));
+    expect(container.querySelector(".carried")).toBeNull();
+  });
+
+  it("lets a row's move and its other writes wait for each other", async () => {
+    const { onChange, draw, at, press } = setup();
+    draw(rowsOf("q1", [r("a"), r("b")]));
+    const more = (n: string) => at(n).querySelector<HTMLButtonElement>('[aria-label="One more"]')!;
+    press("a", "ArrowDown");
+    expect([more("a").disabled, more("b").disabled]).toEqual([true, false]);
+    await onChange.land();
+    act(() => more("a").click());
+    press("a", "ArrowDown");
+    expect(at("a").getAttribute("draggable")).toBe("false");
+    expect(onChange.calls).toEqual([[0, { to: 1 }, "q1"], [0, { qty: 2 }, "q1"]]);
+    await onChange.land();
+    expect(at("a").getAttribute("draggable")).toBe("true");
+  });
+});
+
 describe("Add to queue across a redraw", () => {
   it("names the revision drawn when it is clicked", async () => {
     mount();
