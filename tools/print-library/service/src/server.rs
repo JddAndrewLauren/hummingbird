@@ -102,12 +102,13 @@
 //!   - `DELETE /api/queue/<index>` `{revision}`;
 //!   - `POST /api/queue/clear-printed` `{revision}`.
 //!
+//!   Statuses as for the group writes, 404 being a row that is not there.
 //! - The board's order (`crate::board`): `GET /api/board` answers
 //!   `{"revision", "error", "columns": {status: [card, ...]}}`, and `PATCH
 //!   /api/board` `{revision, column, cards}` sets one column's, answering
 //!   `{"board": <read afresh>, "revision": <the one the write itself left>}`.
-//!
-//!   Statuses as for the group writes, 404 being a row that is not there.
+//!   409 when the file changed since or cannot be read, 422 for a request
+//!   that is wrong.
 //! - `GET /api/source/<path>`: a markdown document's raw text for editing
 //!   (#931), as `{"path", "text", "revision", "editable"}`, confined like
 //!   the doc route. `editable` is whether `PUT` takes it: a write-up

@@ -9,8 +9,9 @@
 //   a card, in the end its project (`Card.riders`). Pulled off and put down
 //   in a column it takes that status and is a card; put back on the card it
 //   came off (`Card.home`) it gives it up.
-// - **Left out**: whatever is archived, and a superseded iteration that has
-//   no status of its own.
+// - **Left out**: whatever is archived, and a superseded iteration with what
+//   is in it, each unless it has a status of its own. Such a piece, put back,
+//   leaves the board (`Card.unseen`).
 // - **Order** within a column is the notebook's `board.yaml`
 //   (`../../service/src/board.rs`). A card it does not place under its column
 //   comes first, so nothing new hides under a long column; those go nearest
@@ -46,6 +47,8 @@ export interface Card extends Item {
   home: string | null;
   /** How many of its pieces have a card of their own. */
   away: number;
+  /** Put back, it would be drawn nowhere. */
+  unseen: boolean;
 }
 
 /** A card put down, until its writes answer. */
@@ -72,30 +75,32 @@ export const columnOf = (status: string | null | undefined): Column => (isColumn
 /** A project's cards, its own first; `moved` holds the statuses in flight. */
 export function cardsOf(p: Project, moved: ReadonlyMap<string, Column | null> = new Map()): Card[] {
   const out: Card[] = [];
-  const add = (item: Item, column: Column, home: Card | null): Card => {
-    const card = { ...item, column, home: home?.key ?? null, away: 0 };
+  const add = (item: Item, column: Column, home: Card | null, unseen = false): Card => {
+    const card = { ...item, column, home: home?.key ?? null, away: 0, unseen };
     if (home) home.away++;
     out.push(card);
     return card;
   };
   const status = (key: string, own: string | null | undefined) => (moved.has(key) ? moved.get(key) : own) || null;
-  const pieces = (node: Node, host: Card, riders: Item[]) => {
+  /** Inside a superseded iteration, `riders` is `null`: nothing rides. */
+  const pieces = (node: Node, host: Card, riders: Item[] | null) => {
     for (const c of node.children) {
       const item: Item = { key: groupKey(p.id, c.id!), kind: "group", project: p, node: c, model: null, name: c.name, riders: [] };
       const own = status(item.key, c.group!.status);
+      const shown = c.group!.state === "superseded" ? null : riders;
       if (own) {
-        const card = add(item, columnOf(own), host);
+        const card = add(item, columnOf(own), host, !shown);
         pieces(c, card, card.riders);
-      } else if (c.group!.state !== "superseded") {
-        riders.push(item);
-        pieces(c, host, item.riders);
+      } else {
+        shown?.push(item);
+        pieces(c, host, shown && item.riders);
       }
     }
     for (const m of node.files) {
       const item: Item = { key: modelKey(m.path), kind: "model", project: p, node, model: m, name: m.name, riders: [] };
       const own = status(item.key, m.status);
-      if (own) add(item, columnOf(own), host);
-      else riders.push(item);
+      if (own) add(item, columnOf(own), host, !riders);
+      else riders?.push(item);
     }
   };
   const { root } = buildTree(p);

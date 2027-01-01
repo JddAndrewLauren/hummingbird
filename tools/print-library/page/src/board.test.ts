@@ -56,6 +56,17 @@ describe("what is on the board", () => {
     ]);
   });
 
+  it("keeps a card for a piece with a status inside a superseded iteration, and none for the rest of it", () => {
+    const p = planter();
+    p.models = p.models.map((x) => (x.name === "tray-1" ? { ...x, status: "printing" } : x));
+    const [own, ...pieces] = cardsOf(p);
+    expect(riders(own.riders)).toEqual([["sw", [["tray", [["v2", ["tray-2"]]]]]], "clip"]);
+    const card = pieces.find((c) => c.name === "tray-1")!;
+    // Put back, it would be drawn nowhere; a piece of the current one would.
+    expect([card.column, card.home, card.unseen]).toEqual(["printing", "project:planter", true]);
+    expect(pieces.find((c) => c.key === "group:planter/pot")!.unseen).toBe(false);
+  });
+
   it("keeps board.yaml's order, with what it does not place first", () => {
     const all = [project("a", "done"), project("b", "done"), project("c", "done")];
     expect(keys(layOut(all, { done: ["project:b", "project:gone", "project:a"], idea: ["project:c"] }))).toEqual({ done: ["project:c", "project:b", "project:a"] });

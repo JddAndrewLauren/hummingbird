@@ -161,6 +161,7 @@ function Inside({ item, card, look }: { item: Item; card: Card | null; look: Loo
   }
   const tree = buildTree(p);
   const home = card?.home ? find(look.columns, card.home)?.item : undefined;
+  const back = card?.unseen ? `Take ${item.name} off the board` : `Put ${item.name} back on ${home?.name}`;
   // Where it belongs: the project, and the groups down to it.
   const where = pathTo(node).slice(0, model ? undefined : -1).map((n) => n.name);
   return (
@@ -174,7 +175,7 @@ function Inside({ item, card, look }: { item: Item; card: Card | null; look: Loo
       </Open>
       {home && !fixed(item) && (
         <span className="put-back">
-          <button type="button" className="iconbtn sm" title={`Put back on ${home.name}`} aria-label={`Put ${item.name} back on ${home.name}`} onClick={() => look.onBack(item.key)}>
+          <button type="button" className="iconbtn sm" title={back} aria-label={back} onClick={() => look.onBack(item.key)}>
             <Undo2 size={15} aria-hidden />
           </button>
         </span>
@@ -198,15 +199,16 @@ export function BoardView({ projects, order, hrefOf, onOpen, onMove, notice = nu
   const content = useRef<HTMLDivElement>(null);
   const copy = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLDivElement>(null);
-  /** What to focus once a move by key has redrawn it somewhere else. */
-  const focus = useRef<string | null>(null);
+  /** What to focus once a move by key or button has redrawn it somewhere
+   * else: the first of these that is drawn. */
+  const focus = useRef<string[]>([]);
 
   /** Draws a move, and lets it go once it is saved or refused. */
   const make = (move: Move | null) => {
     const at = move && find(now.current, move.key);
     if (!move || !at) return;
     setMoves((ms) => [...ms, move]);
-    setSaid(move.to ? `${at.item.name} is in ${move.to}` : `${at.item.name} is back on its card`);
+    setSaid(`${at.item.name} is ${move.to ? `in ${move.to}` : at.card.unseen ? "off the board" : "back on its card"}`);
     const done = () => setMoves((ms) => ms.filter((m) => m !== move));
     onMove(at.item, move).then(done, done);
   };
@@ -248,16 +250,22 @@ export function BoardView({ projects, order, hrefOf, onOpen, onMove, notice = nu
     if (carried && !inHand) motion.drop();
   }, [carried, inHand, motion]);
   useEffect(() => {
-    if (!focus.current) return;
-    content.current?.querySelector<HTMLElement>(`[data-card="${CSS.escape(focus.current)}"] a`)?.focus();
-    focus.current = null;
+    for (const key of focus.current) {
+      const k = CSS.escape(key);
+      const link = content.current?.querySelector<HTMLElement>(`[data-card="${k}"] a, [data-rider="${k}"] a`);
+      if (!link) continue;
+      link.focus();
+      break;
+    }
+    focus.current = [];
   }, [columns]);
 
   const toggle = useCallback((key: string) => setOpen((was) => new Set(was.has(key) ? [...was].filter((k) => k !== key) : [...was, key])), []);
   const tossed = (key: string, move: Move | null) => {
     if (!move) return;
     motion.toss(key);
-    focus.current = key;
+    // A piece put back may be folded away on its card: then the card.
+    focus.current = [key, find(columns, key)?.card.home ?? key];
     make(move);
   };
   const look: Look = { columns, carried, open, toggle, hrefOf, onOpen, onBack: (key) => tossed(key, putBack(columns, key)) };

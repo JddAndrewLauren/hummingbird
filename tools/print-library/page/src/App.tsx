@@ -450,15 +450,29 @@ export function App() {
     };
   }, [view, changes]);
   /** The board's moves, saved one after another: a later one is told from
-   * what an earlier one leaves, and their orders land in the order made. */
-  const boardMoves = useRef<Promise<unknown>>(Promise.resolve());
+   * what an earlier one leaves, and their orders land in the order made. A
+   * move made while an earlier one was in flight (`before`) was drawn as if
+   * that were saved; if it is refused, a move of the same card goes back with
+   * it, and another card's keeps it out of the column it never reached. */
+  const boardMoves = useRef<{ tail: Promise<unknown>; flying: { key: string; refused: boolean }[] }>({ tail: Promise.resolve(), flying: [] });
   const moveCard = (item: Item, move: Move): Promise<void> => {
-    const done = boardMoves.current.then(() => saveMove(item, move));
-    boardMoves.current = done.catch(() => {});
+    const q = boardMoves.current;
+    const before = q.flying;
+    const mine = { key: move.key, refused: false };
+    q.flying = [...before, mine];
+    const done = q.tail.then(() => {
+      const back = new Set(before.filter((m) => m.refused).map((m) => m.key));
+      if (back.has(move.key)) throw new Error("the move before it was refused");
+      return saveMove(item, { ...move, cards: move.cards.filter((k) => !back.has(k)) });
+    });
+    q.tail = done
+      .catch(() => void (mine.refused = true))
+      .then(() => void (q.flying = q.flying.filter((m) => m !== mine)));
     return done;
   };
   /** Saves a card put down on the board: its status, when that changed, then
-   * its column's order. Settles once both are drawn. */
+   * its column's order. Settles once both are drawn; only a refused status
+   * refuses the move. */
   const saveMove = async (item: Item, { from, to, cards }: Move) => {
     const p = item.project;
     // Moved within its column, a card keeps the status it has, or has none.
@@ -475,8 +489,7 @@ export function App() {
       setBoard(done.board);
     } catch (e) {
       setNotice(`The card's place in its column was not saved — ${(e as Error).message}.`);
-      fetchBoard().then(setBoard, () => {});
-      throw e;
+      await fetchBoard().then(setBoard, () => {});
     }
   };
   const itemRoute = (i: Item): Route => ({ project: i.kind === "model" ? null : i.project.id, group: i.kind === "group" ? i.node.id : null, model: i.model?.path ?? null });

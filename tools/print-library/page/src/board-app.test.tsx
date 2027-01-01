@@ -15,9 +15,14 @@ import type { Project } from "./library";
 
 const LAMP = "project:lamp";
 const TRAY = "group:lamp/g1";
+const HOOK = "project:hook";
+const MODEL = "model:projects/lamp/a";
 
 let status: Record<string, string>;
 let tray: string | null;
+/** The tray's iteration state, and its one model's status. */
+let state: "current" | "superseded" | null;
+let model: string | null;
 let columns: Record<string, string[]>;
 let rev: Record<string, number>;
 /** Refuses the next write to this file. */
@@ -38,9 +43,9 @@ const project = (id: string): Project => ({
   counts: { models: 1, sources: 0, log: 0, links: 0 },
   changed: null,
   next_step: "",
-  models: [{ path: `projects/${id}/a`, name: "a", folder: `projects/${id}`, formats: [{ ext: "gcode", path: `projects/${id}/a.gcode`, size: 1, modified: null }], preview: null, group: null }],
+  models: [{ path: `projects/${id}/a`, name: "a", folder: `projects/${id}`, formats: [{ ext: "gcode", path: `projects/${id}/a.gcode`, size: 1, modified: null }], preview: null, group: null, status: id === "lamp" ? model : null }],
   sources: [],
-  tree: { revision: `${id}-t${rev[`${id}-t`]}`, error: null, groups: id === "lamp" ? [{ id: "g1", name: "Tray", kind: "design", parent: null, note: null, state: null, status: tray }] : [], wanted: [], missing: [] },
+  tree: { revision: `${id}-t${rev[`${id}-t`]}`, error: null, groups: id === "lamp" ? [{ id: "g1", name: "Tray", kind: state ? "iteration" : "design", parent: null, note: null, state, status: tray }] : [], wanted: [], missing: [] },
 });
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { "content-type": "application/json" } });
 const board = () => ({ revision: `board${rev.board}`, error: null, columns });
@@ -64,6 +69,7 @@ async function service(url: string, init: RequestInit = {}): Promise<Response> {
     return json({ board: board(), revision });
   }
   if (file.endsWith("-w")) status = { ...status, [id]: body.value as string };
+  else if (body.model) model = (body.status as string) || null;
   else tray = (body.status as string) || null;
   return json({ project: project(id), revision });
 }
@@ -88,7 +94,7 @@ const sent = () => writes.map((w) => [w.url, w.body.value ?? w.body.status ?? w.
 
 beforeEach(() => {
   status = { lamp: "idea", hook: "printing" };
-  tray = null;
+  tray = state = model = null;
   columns = {};
   rev = { board: 1, "lamp-w": 1, "lamp-t": 1, "hook-w": 1, "hook-t": 1 };
   refuse = null;
@@ -143,6 +149,20 @@ describe("the board", () => {
     await settle();
     expect(tray).toBeNull();
     expect($(`[data-card="${LAMP}"] [data-rider="${TRAY}"]`)).not.toBeNull();
+    // The button went with the card: the focus is on the piece.
+    expect(document.activeElement?.closest<HTMLElement>("[data-rider]")?.dataset.rider).toBe(TRAY);
+  });
+
+  it("says a superseded iteration goes off the board, not back on a card", async () => {
+    [tray, state] = ["printing", "superseded"];
+    await open("?view=board");
+    const button = $(`[data-card="${TRAY}"] .put-back button`);
+    expect(button.getAttribute("aria-label")).toBe("Take Tray off the board");
+    await act(async () => button.click());
+    await settle();
+    expect(document.querySelector(`[data-card="${TRAY}"], [data-rider="${TRAY}"]`)).toBeNull();
+    expect($(".sr-only[role=status]").textContent).toBe("Tray is off the board");
+    expect(document.activeElement?.closest<HTMLElement>("[data-card]")?.dataset.card).toBe(LAMP);
   });
 
   it("saves moves made faster than they are written, in the order made", async () => {
@@ -165,6 +185,36 @@ describe("the board", () => {
     expect($(".notice").textContent).toContain("Not saved");
     // Nothing is said of a place it does not have.
     expect(writes.map((w) => w.url)).toEqual(["/api/writeup/lamp"]);
+  });
+
+  it("leaves the order alone for what was moved on from a refused move", async () => {
+    status.hook = "researching";
+    columns = { idea: [LAMP], researching: [HOOK] };
+    await open("?view=board");
+    refuse = "lamp-w";
+    await press(`[data-card="${LAMP}"]`, "ArrowRight");
+    await press(`[data-card="${LAMP}"]`, "ArrowDown");
+    await press(`[data-card="${HOOK}"]`, "ArrowDown");
+    expect(lane("researching")).toEqual([LAMP, HOOK]);
+    await settle(80);
+    expect([lane("idea"), lane("researching")]).toEqual([[LAMP], [HOOK]]);
+    expect(columns).toEqual({ idea: [LAMP], researching: [HOOK] });
+  });
+
+  it("keeps the status, and the next move, when only the place is refused", async () => {
+    await open("?view=board");
+    refuse = "board";
+    await press(`[data-card="${LAMP}"]`, "ArrowRight");
+    await press(`[data-card="${LAMP}"]`, "ArrowRight");
+    await settle(80);
+    expect(writes.filter((w) => w.url.startsWith("/api/writeup")).map((w) => w.body.value)).toEqual(["researching", "designing"]);
+    expect(lane("designing")).toEqual([LAMP]);
+    refuse = "board";
+    await press(`[data-card="${LAMP}"]`, "ArrowRight");
+    await settle(80);
+    expect(status.lamp).toBe("printing");
+    expect(lane("printing")).toContain(LAMP);
+    expect($(".notice").textContent).toContain("place in its column was not saved");
   });
 
   it("reorders a column without writing a status", async () => {
@@ -200,7 +250,8 @@ describe("dragging on the board", () => {
     });
   };
   afterEach(() => void delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent);
-  const pointer = (type: string, on: EventTarget, x: number, y: number, pointerType = "mouse") => act(async () => void on.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, pointerType, bubbles: true, cancelable: true })));
+  const pointer = (type: string, on: EventTarget, x: number, y: number, pointerType = "mouse", more: PointerEventInit = {}) =>
+    act(async () => void on.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, pointerType, bubbles: true, cancelable: true, ...more })));
   const carry = async (from: string, x: number, y: number, pointerType = "mouse") => {
     const el = $(from);
     const at = place(el);
@@ -223,6 +274,58 @@ describe("dragging on the board", () => {
       ["/api/writeup/lamp", "printing"],
       ["/api/board", ["project:hook", LAMP]],
     ]);
+  });
+
+  it("puts it where it is let go, between two frames too", async () => {
+    await open("?view=board");
+    layout();
+    const el = $(`[data-card="${LAMP}"]`);
+    act(() => {
+      el.dispatchEvent(new PointerEvent("pointerdown", { clientX: 100, clientY: 10, button: 0, buttons: 1, pointerType: "mouse", bubbles: true }));
+      window.dispatchEvent(new PointerEvent("pointermove", { clientX: 300, clientY: 10, buttons: 1 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { clientX: 2 * 220 + 100, clientY: 10 }));
+    });
+    await settle(60);
+    expect(lane("designing")).toEqual([LAMP]);
+  });
+
+  it("carries nothing with no button down, or for a context menu", async () => {
+    await open("?view=board");
+    layout();
+    const el = $(`[data-card="${LAMP}"]`);
+    await pointer("pointerdown", el, 100, 10, "mouse", { ctrlKey: true });
+    await pointer("pointermove", window, 400, 10);
+    expect($(".board-carried")).toBeNull();
+    // A press whose release never came.
+    await pointer("pointerdown", el, 100, 10);
+    await pointer("pointermove", window, 400, 10, "mouse", { buttons: 0 });
+    await pointer("pointermove", window, 500, 10);
+    expect($(".board-carried")).toBeNull();
+  });
+
+  it("opens nothing when the button comes up after Escape", async () => {
+    await open("?view=board");
+    layout();
+    await carry(`[data-card="${LAMP}"]`, 130, 30);
+    await act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
+    await settle(20);
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointerup", { clientX: 130, clientY: 30 }));
+      $(`[data-card="${LAMP}"] a`).click();
+    });
+    expect(location.search).toBe("?view=board");
+    await settle();
+    await act(async () => $(`[data-card="${LAMP}"] a`).click());
+    expect(location.search).toContain("project=lamp");
+  });
+
+  it("lands two pieces put back in quick succession", async () => {
+    [tray, model] = ["printing", "done"];
+    await open("?view=board");
+    layout();
+    for (const key of [TRAY, MODEL]) await act(async () => $(`[data-card="${key}"] .put-back button`).click());
+    await settle(700);
+    expect([TRAY, MODEL].map((k) => $(`[data-rider="${k}"]`).style.transform)).toEqual(["", ""]);
   });
 
   it("puts it back on Escape, and lets a finger scroll", async () => {

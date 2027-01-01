@@ -224,8 +224,9 @@ pieces listed on it.
 - **Order within a column** is kept in the notebook's `board.yaml` (below).
   A card not placed there yet comes first. A project with no status, or an
   unknown one, sits in idea.
-- **Not on it**: archived things, and superseded iterations with no status
-  of their own. The printing column says nothing of the print queue.
+- **Not on it**: archived things, and superseded iterations with what is in
+  them, each unless it has a status of its own. The printing column says
+  nothing of the print queue.
 - **Without a mouse**: Shift and an arrow key move the card or piece in
   focus. A finger scrolls. Escape puts back what is being carried.
 

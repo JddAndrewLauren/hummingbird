@@ -60,15 +60,17 @@ export class Motion {
   private pointer = { x: 0, y: 0 };
   private frame = 0;
   private last = 0;
-  /** A piece on its way back onto its card, measured though it is no card. */
-  private landing: string | null = null;
+  /** What was put down and is not still yet. A piece on its way back onto its
+   * card is measured though it is no card. */
+  private landing = new Set<string>();
   private lit: Element | null = null;
 
   constructor(private host: Host) {}
 
   /** A press on the board: remembered, until it moves. */
   down(e: PointerEvent): void {
-    if (this.press || e.button !== 0 || e.pointerType === "touch" || !(e.target instanceof Element) || e.target.closest("button")) return;
+    // Ctrl and a click is the Mac's context menu.
+    if (this.press || e.button !== 0 || e.ctrlKey || e.pointerType === "touch" || !(e.target instanceof Element) || e.target.closest("button")) return;
     const el = e.target.closest<HTMLElement>("[data-rider], [data-card]");
     const key = el?.dataset.rider ?? el?.dataset.card;
     if (!el || !key || el.dataset.fixed !== undefined) return;
@@ -81,6 +83,8 @@ export class Motion {
   }
 
   private move = (e: PointerEvent): void => {
+    // The button came up where the page could not hear it.
+    if (!(e.buttons & 1)) return this.cancel();
     this.pointer = { x: e.clientX, y: e.clientY };
     const p = this.press;
     if (!p || this.world.held || Math.hypot(e.clientX - p.x, e.clientY - p.y) < SLOP) return;
@@ -114,7 +118,12 @@ export class Motion {
     this.run();
   }
 
-  private up = (): void => this.end(this.world.held && this.world.letGo());
+  private up = (e: PointerEvent): void => {
+    // The hand may have moved since the last frame aimed.
+    this.pointer = { x: e.clientX, y: e.clientY };
+    this.aim();
+    this.end(this.world.held && this.world.letGo());
+  };
   private cancel = (): void => {
     this.world.letGo();
     this.end(null);
@@ -123,11 +132,12 @@ export class Motion {
     if (e.key !== "Escape" || !this.world.held) return;
     e.preventDefault();
     e.stopPropagation();
-    this.cancel();
+    this.world.letGo();
+    this.end(null, true);
   };
 
-  /** The gesture is over. */
-  private end(aim: Aim | null): void {
+  /** The gesture is over; `down` is whether the button still is. */
+  private end(aim: Aim | null, down = false): void {
     const p = this.press;
     this.unlisten();
     if (!p || !this.lifted) return;
@@ -138,8 +148,10 @@ export class Motion {
       e.stopPropagation();
     };
     addEventListener("click", swallow, true);
-    setTimeout(() => removeEventListener("click", swallow, true), 0);
-    this.landing = p.key;
+    const over = () => setTimeout(() => removeEventListener("click", swallow, true), 0);
+    if (down) addEventListener("pointerup", over, { once: true });
+    else over();
+    this.landing.add(p.key);
     this.host.drop(p.key, aim);
     this.run();
   }
@@ -172,7 +184,7 @@ export class Motion {
     if (!el || !content) return;
     const [r, o] = [el.getBoundingClientRect(), content.getBoundingClientRect()];
     this.world.toss(key, { x: r.left - o.left, y: r.top - o.top });
-    this.landing = key;
+    this.landing.add(key);
   }
 
   /** The layout is about to change, or has changed by itself. */
@@ -215,9 +227,9 @@ export class Motion {
       lanes.push({ column, x: at.x, w: at.w, top: at.y });
       for (const el of lane.querySelectorAll<HTMLElement>("[data-card]")) take(el.dataset.card!, column, el);
     }
-    if (this.landing && !this.els.has(this.landing)) {
-      const row = content.querySelector<HTMLElement>(`[data-rider="${CSS.escape(this.landing)}"]`);
-      if (row) take(this.landing, "", row);
+    for (const key of this.landing) {
+      const row = this.els.has(key) ? null : content.querySelector<HTMLElement>(`[data-rider="${CSS.escape(key)}"]`);
+      if (row) take(key, "", row);
     }
     return { laid, lanes };
   }
@@ -227,29 +239,39 @@ export class Motion {
     this.last = performance.now();
     const tick = (now: number) => {
       this.frame = 0;
-      this.carry();
+      this.scroll();
+      this.aim();
       const moving = this.world.step(now - this.last);
       this.last = now;
       this.paint();
       if (moving) this.frame = requestAnimationFrame(tick);
-      else this.landing = null;
+      else this.landing.clear();
     };
     this.frame = requestAnimationFrame(tick);
   }
 
-  /** Where the hand is over the board now, scrolled under it if need be. */
-  private carry(): void {
+  /** Scrolls the board under a hand near its edge. */
+  private scroll(): void {
     const parts = this.host.parts();
-    if (!this.world.held || !parts) return;
+    if (!this.world.held || this.world.held.stuck || !parts || !this.over(parts)) return;
     const { x, y } = this.pointer;
     const r = parts.scroller.getBoundingClientRect();
-    const over = x > r.left - NEAR && x < r.right + NEAR && y > r.top - NEAR && y < r.bottom + NEAR;
-    if (over && !this.world.held.stuck) {
-      const pull = (at: number, lo: number, hi: number) => (at < lo + EDGE ? -1 : at > hi - EDGE ? 1 : 0) * EDGE_SPEED;
-      parts.scroller.scrollBy(pull(x, r.left, r.right), pull(y, r.top, r.bottom));
-    }
+    const pull = (at: number, lo: number, hi: number) => (at < lo + EDGE ? -1 : at > hi - EDGE ? 1 : 0) * EDGE_SPEED;
+    parts.scroller.scrollBy(pull(x, r.left, r.right), pull(y, r.top, r.bottom));
+  }
+
+  /** Tells the world where the hand is over the board now. */
+  private aim(): void {
+    const parts = this.host.parts();
+    if (!this.world.held || !parts) return;
     const o = parts.content.getBoundingClientRect();
-    this.world.point(x - o.left, y - o.top, over);
+    this.world.point(this.pointer.x - o.left, this.pointer.y - o.top, this.over(parts));
+  }
+
+  private over({ scroller }: Parts): boolean {
+    const { x, y } = this.pointer;
+    const r = scroller.getBoundingClientRect();
+    return x > r.left - NEAR && x < r.right + NEAR && y > r.top - NEAR && y < r.bottom + NEAR;
   }
 
   private paint(): void {
