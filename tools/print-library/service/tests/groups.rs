@@ -241,7 +241,6 @@ fn bad_requests_are_refused_and_write_nothing() {
         ("POST", "/api/projects/herb-planter/groups", json!({ "revision": rev, "name": "X", "kind": "part", "parent": "nope" }), 404),
         ("POST", "/api/projects/herb-planter/groups", json!({ "name": "X", "kind": "part" }), 422),
         ("PATCH", "/api/projects/herb-planter/groups/nope", json!({ "revision": rev, "name": "X" }), 404),
-        ("PATCH", "/api/projects/herb-planter/groups/g4sw01", json!({ "revision": rev, "status": "done" }), 422),
         ("PATCH", "/api/projects/herb-planter/groups/g4pt03", json!({ "revision": rev, "status": "finished" }), 422),
         ("POST", "/api/projects/no-such/groups", json!({ "revision": rev, "name": "X", "kind": "part" }), 404),
         ("POST", "/api/projects/..%2F..%2Fx/groups", json!({ "revision": rev, "name": "X", "kind": "part" }), 404),

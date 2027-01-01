@@ -58,10 +58,17 @@
 // Test prints (#955) are joined to their models the same way (`joinTests`).
 // Passed is a need's write; Failed also reads the queue it judges, so its
 // answer brings the queue with it, and a stale one reloads both.
+//
+// The front page is also a board (`?view=board`, `BoardView.tsx`). A card put
+// down there is a status write (the write-up's or `library.yaml`'s) and then
+// its column's order (`board.yaml`), which is read only while the board is
+// open.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Acts, MoveActs } from "./Acts";
+import { fetchBoard, saveColumn, type Board, type Item, type Move } from "./board";
+import { BoardView } from "./BoardView";
 import { CommitControl } from "./CommitControl";
-import { addNeed, addSupplyNeed, addTestNeed, changeNeed, changeSupply, createGroup, createWanted, failNeed, moveThing, removeNeed, setFlags, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type SuppliesWritten, type Written } from "./api";
+import { addNeed, addSupplyNeed, addTestNeed, changeNeed, changeSupply, createGroup, createWanted, failNeed, moveThing, removeNeed, setFlags, setStatus, updateGroup, WriteRefused, type FlagTarget, type GroupPatch, type Moved, type SuppliesWritten, type Written } from "./api";
 import { starredThings, type StarredThing } from "./flags";
 import { count } from "./format";
 import { Header } from "./Header";
@@ -70,7 +77,7 @@ import { NewCard, type NewRequest } from "./NewCard";
 import { fetchLibrary, findModel, type Library, type Model, type Project } from "./library";
 import { NeedsList, QueueWarningNote, type NeedWrites } from "./NeedsList";
 import { inheritedByModel, queueWarning } from "./needs";
-import { OwnWrites, SUPPLIES } from "./own-writes";
+import { BOARD, OwnWrites, SUPPLIES, writeupOf } from "./own-writes";
 import { looseThing, modelThing, type Thing } from "./move";
 import { MoveCard } from "./MoveCard";
 import { createRefresher, fetchScanText, watchChanges } from "./live";
@@ -81,7 +88,7 @@ import { isOrder, type Order } from "./order";
 import { ProjectPage } from "./ProjectPage";
 import { QueuePanel } from "./QueuePanel";
 import { addToQueue, changeRow, clearPrinted, fetchQueue, fetchQueueText, leftToPrint, QueueContext, removeRow, type Queue, type QueueApi } from "./queue";
-import { parseReady, parseRoute, readyHref, routeHref, type Route } from "./route";
+import { parseReady, parseRoute, parseView, readyHref, routeHref, viewHref, type Route, type View } from "./route";
 import { Shelf } from "./Shelf";
 import { joinSupplies, SuppliesContext, waitedFor, type Place, type SuppliesApi } from "./supplies";
 import { joinTests, testable, type SetTest } from "./test-prints";
@@ -89,6 +96,7 @@ import { applyTheme, initialTheme, type Theme } from "./theme";
 import { buildTree, nodeFor, pathTo, type Tree } from "./tree";
 import { Viewer } from "./Viewer";
 import { NewProjectCard } from "./NewProjectCard";
+import { ViewSwitch } from "./ViewSwitch";
 import { createProject, editField, WriteRefused as MarkdownRefused, type WriteupEdit } from "./writes";
 
 function orderFromUrl(): Order {
@@ -143,11 +151,16 @@ export function App() {
     if (warned && library && !warning) setWarned(null);
   }, [warned, library, warning]);
   const [ready, setReady] = useState(() => parseReady(location.search));
+  const [view, setView] = useState(() => parseView(location.search));
+  const [board, setBoard] = useState<Board | null>(null);
   const own = useRef(new OwnWrites());
 
   /** Draws the library as just read from disk. */
   const draw = useCallback((read: Library) => {
-    for (const p of read.projects) own.current.saw(p.id, p.tree.revision);
+    for (const p of read.projects) {
+      own.current.saw(p.id, p.tree.revision);
+      own.current.saw(writeupOf(p.id), p.revision);
+    }
     if (read.supplies) own.current.saw(SUPPLIES, read.supplies.revision);
     setLibrary(read);
   }, []);
@@ -185,6 +198,7 @@ export function App() {
     const pop = () => {
       setRoute(parseRoute(location.search));
       setReady(parseReady(location.search));
+      setView(parseView(location.search));
     };
     addEventListener("popstate", pop);
     return () => removeEventListener("popstate", pop);
@@ -245,12 +259,12 @@ export function App() {
     [route.project, route.group, route.doc, go],
   );
 
-  const editWriteup = (p: Project) => (edit: WriteupEdit, revision: string) =>
+  /** Saves a write-up field; `drawn` settles once the page shows it. */
+  const saveField = (p: Project, edit: WriteupEdit, revision: string) =>
     editField(p, revision, edit).then(
       (written) => {
         setNotice(null);
-        void reload();
-        return written.revision;
+        return { revision: written.revision, drawn: reload() };
       },
       (e: Error) => {
         if (e instanceof MarkdownRefused && e.stale) {
@@ -260,6 +274,7 @@ export function App() {
         throw e;
       },
     );
+  const editWriteup = (p: Project) => (edit: WriteupEdit, revision: string) => saveField(p, edit, revision).then((done) => done.revision);
   const create = (title: string) =>
     createProject(title).then(async ({ id }) => {
       await reload();
@@ -289,6 +304,10 @@ export function App() {
   const toggleReady = () => {
     setReady(!ready);
     history.replaceState(history.state, "", readyHref(location.href, !ready));
+  };
+  const chooseView = (v: View) => {
+    setView(v);
+    history.pushState(PUSHED, "", viewHref(location.href, v));
   };
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
@@ -417,6 +436,64 @@ export function App() {
     else if (thing.kind === "group" && route.project === thing.project && route.group && done.ids[route.group]) follow({ project: toId, group: done.ids[route.group], model: null }, history.state);
   };
 
+  useEffect(() => {
+    if (view !== "board") return;
+    let live = true;
+    const take = (b: Board) => {
+      if (!live) return;
+      own.current.saw(BOARD, b.revision);
+      setBoard(b);
+    };
+    fetchBoard().then(take, (e: Error) => take({ revision: "", error: e.message, columns: {} }));
+    return () => {
+      live = false;
+    };
+  }, [view, changes]);
+  /** The board's moves, saved one after another: a later one is told from
+   * what an earlier one leaves, and their orders land in the order made. A
+   * move made while an earlier one was in flight (`before`) was drawn as if
+   * that were saved; if it is refused, a move of the same card goes back with
+   * it, and another card's keeps it out of the column it never reached. */
+  const boardMoves = useRef<{ tail: Promise<unknown>; flying: { key: string; refused: boolean }[] }>({ tail: Promise.resolve(), flying: [] });
+  const moveCard = (item: Item, move: Move): Promise<void> => {
+    const q = boardMoves.current;
+    const before = q.flying;
+    const mine = { key: move.key, refused: false };
+    q.flying = [...before, mine];
+    const done = q.tail.then(() => {
+      const back = new Set(before.filter((m) => m.refused).map((m) => m.key));
+      if (back.has(move.key)) throw new Error("the move before it was refused");
+      return saveMove(item, { ...move, cards: move.cards.filter((k) => !back.has(k)) });
+    });
+    q.tail = done
+      .catch(() => void (mine.refused = true))
+      .then(() => void (q.flying = q.flying.filter((m) => m !== mine)));
+    return done;
+  };
+  /** Saves a card put down on the board: its status, when that changed, then
+   * its column's order. Settles once both are drawn; only a refused status
+   * refuses the move. */
+  const saveMove = async (item: Item, { from, to, cards }: Move) => {
+    const p = item.project;
+    // Moved within its column, a card keeps the status it has, or has none.
+    const stays = from === to;
+    if (!stays && item.kind === "project") {
+      const done = await own.current.run(writeupOf(p.id), p.revision, (rev) => saveField(p, { field: "status", value: to ?? "" }, rev), (d) => d.revision);
+      await done.drawn;
+    } else if (!stays) {
+      await treeWrite(p, p.tree.revision, (rev) => setStatus(p, item.model ? { model: item.model.path } : { group: item.node.id! }, to ?? "", rev));
+    }
+    if (!to || !board || board.error) return;
+    try {
+      const done = await own.current.run(BOARD, board.revision, (rev) => saveColumn(rev, to, cards), (d) => d.revision);
+      setBoard(done.board);
+    } catch (e) {
+      setNotice(`The card's place in its column was not saved — ${(e as Error).message}.`);
+      await fetchBoard().then(setBoard, () => {});
+    }
+  };
+  const itemRoute = (i: Item): Route => ({ project: i.kind === "model" ? null : i.project.id, group: i.kind === "group" ? i.node.id : null, model: i.model?.path ?? null });
+
   /** Runs a queue write; swaps the answer in, or reloads after a refusal. */
   const queueWrite = async (run: () => Promise<Queue>): Promise<void> => {
     try {
@@ -494,11 +571,14 @@ export function App() {
       ? count(project.counts.models, "model")
       : `${count(liveProjects.length, "project")} · ${count(totalModels, "model")}`;
 
+  const views = <ViewSwitch view={view} onView={chooseView} />;
+  const boarding = view === "board" && !route.project;
+
   return (
     <QueueContext.Provider value={queueApi}>
     <SuppliesContext.Provider value={suppliesApi}>
     <div className={`screen${queueOpen ? " with-queue" : ""}`}>
-      <div className="col">
+      <div className={`col${boarding ? " boarding" : ""}`}>
       <Header
         title={project ? project.title : "Projects"}
         badge={badge}
@@ -551,6 +631,12 @@ export function App() {
             onMove={(thing, dest) => void move(thing, project.id, dest)}
             onPickMove={setMoving}
           />
+        ) : view === "board" ? (
+          board ? (
+            <BoardView projects={library.projects} order={board} hrefOf={(i) => href(itemRoute(i))} onOpen={(i) => go(itemRoute(i))} onMove={moveCard} notice={notice} views={views} />
+          ) : (
+            <p className="hb-meta">Reading the board</p>
+          )
         ) : (
           <Shelf
             projects={library.projects}
@@ -583,6 +669,7 @@ export function App() {
             placeHref={(p) => href(placeRoute(p))}
             onPlace={openPlace}
             notice={notice}
+            views={views}
           />
         )}
       </main>

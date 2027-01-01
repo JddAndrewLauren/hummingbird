@@ -81,6 +81,11 @@ export function setFlags(project: Project, target: FlagTarget, flags: { starred?
   return send("PATCH", `${base(project)}/flags`, { revision: project.tree.revision, ...target, ...flags });
 }
 
+/** Gives a group or a model a status of its own; an empty one clears it. */
+export function setStatus(project: Project, target: FlagTarget, status: string, revision: string): Promise<Written> {
+  return send("PATCH", `${base(project)}/status`, { revision, ...target, status });
+}
+
 // Needs (#953). Each write names the revision its edit began on, as sent
 // by `own-writes.ts`, and where the need sits: the project itself (`{}`), a
 // group or a model.

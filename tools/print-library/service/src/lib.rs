@@ -7,7 +7,8 @@
 //! page on loopback with the scan ([`scan`]) of every project, writes
 //! each project's `library.yaml` through [`groups`] (#929) and [`moves`]
 //! (#930, which can write two at once, both or neither) and its needs through
-//! [`needs`] (#953), the supplies they share through [`supplies`] (#954), the print queue through [`queue`] (#933), and tells open pages when the notebook
+//! [`needs`] (#953), the supplies they share through [`supplies`] (#954), the print queue through [`queue`] (#933), the board's order through
+//! [`board`], and tells open pages when the notebook
 //! changes ([`watch`], #935). [`fixture`]
 //! builds the invented library the tests and the demo rig run on. Since
 //! #931 the page also writes markdown: [`edit`] changes one field of a
@@ -19,6 +20,7 @@
 //! Nothing here ever calls hummingbird's authority.
 
 pub mod autogather;
+pub mod board;
 pub mod commit;
 pub mod config;
 pub mod edit;

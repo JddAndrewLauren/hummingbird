@@ -91,6 +91,9 @@ export interface Model extends Flags {
   preview: string | null;
   /** The group its `library.yaml` entry places it in; `null` is the top level (#929). */
   group: string | null;
+  /** Its own status, which makes it a card on the board (`board.ts`); absent
+   * or `null`, it has its project's. */
+  status?: string | null;
   /** Its own needs, met ones included (#953). Absent reads as none. */
   needs?: Need[];
   /** A live test need names it (#955), once joined (`joinTests`). */
@@ -109,7 +112,8 @@ export interface Group extends Flags {
   note: string | null;
   /** Iterations only. */
   state: "current" | "superseded" | null;
-  /** Parts only, optional: the write-up's status vocabulary. */
+  /** Optional, from the write-up's status vocabulary: it makes the group a
+   * card on the board (`board.ts`). */
   status: string | null;
   /** Its own needs (#953). Absent reads as none. */
   needs?: Need[];
