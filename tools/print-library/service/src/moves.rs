@@ -29,6 +29,12 @@
 //! Iterations stay settled on both sides
 //! (`groups::settle_iterations`).
 //!
+//! **On the board** a group's card is named by its project and id, so a
+//! group moved to another project, and each one below it, is renamed in
+//! `board.yaml` too (`crate::board::follow`). That is written after the move
+//! and apart from it: the file holds an order and nothing else, so failing to
+//! write it, or to read it, costs the cards their places, never the move.
+//!
 //! **Wanted models** (#930 review) move like a model's entry: within a
 //! project their `group` changes; across projects the record is carried,
 //! replacing a clashing id. **A loose model** (in no project's folder,
@@ -42,6 +48,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::board;
 use crate::files::{self, BothError, Pending, Torn};
 use crate::groups::{self, LibraryFile, ModelEntry, Read, WriteError};
 use crate::scan;
@@ -273,6 +280,11 @@ pub fn apply(main_clone: &Path, req: &MoveRequest) -> Result<Moved, MoveError> {
         projects.push(req.to.project.clone());
     }
     files::write_all(&writes)?;
+    if !same && req.group.is_some() {
+        if let Err(e) = board::follow(main_clone, &side.project, &req.to.project, &ids) {
+            eprintln!("print-library: keeping the moved groups' places in {}: {e}", board::FILE);
+        }
+    }
     Ok(Moved { projects, ids })
 }
 

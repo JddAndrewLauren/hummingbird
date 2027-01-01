@@ -15,6 +15,8 @@ const ORIGIN: Option<&str> = Some("http://127.0.0.1:4926");
 const SELF_WATERING: &str = "g4sw01";
 /// A part, designing in the fixture.
 const POT: &str = "g4pt03";
+/// A variation inside Pot.
+const POT_90: &str = "g4v904";
 /// A model no `library.yaml` lists: cable-tidy has none.
 const BASE_PLATE: &str = "projects/cable-tidy/base-plate";
 
@@ -56,6 +58,15 @@ impl Lib {
     fn arrange(&self, column: &str, cards: Value) -> (u16, Value) {
         let revision = self.get("/api/board")["revision"].clone();
         self.patch("/api/board", &json!({ "revision": revision, "column": column, "cards": cards }))
+    }
+
+    /// Moves a group to another project's top level, at the revisions read just now.
+    fn move_group(&self, from: &str, group: &str, to: &str) -> Value {
+        let rev = |id: &str| self.project(id)["tree"]["revision"].clone();
+        let body = json!({ "from": { "project": from, "revision": rev(from) }, "group": group, "to": { "project": to, "revision": rev(to), "group": null } });
+        let r = handle_with_body(&self.site, "POST", "/api/move", HOST, ORIGIN, body.to_string().as_bytes());
+        assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+        serde_json::from_slice(&r.body).unwrap()
     }
 
     fn board_file(&self) -> String {
@@ -168,6 +179,67 @@ fn a_hand_edited_board_is_never_overwritten() {
     assert!(lib.get("/api/board")["error"].as_str().unwrap().contains("version 9"));
     assert_eq!(lib.arrange("idea", json!(["project:tool-wall"])).0, 409);
     assert_eq!(lib.board_file(), "version: 9\n");
+}
+
+#[test]
+fn a_group_moved_to_another_project_keeps_its_place_and_so_do_those_in_it() {
+    let lib = Lib::new();
+    let (pot, inner) = (format!("group:herb-planter/{POT}"), format!("group:herb-planter/{POT_90}"));
+    // cable-tidy already uses Pot's id, so the move gives it a fresh one; and
+    // the board still lists a group cable-tidy no longer has, by the id the inner one keeps.
+    fs::write(lib.site.main_clone.join("projects/cable-tidy").join(groups::FILE), format!("version: 1\ngroups:\n  - {{id: {POT}, name: Clips, kind: part}}\n")).unwrap();
+    let clips = format!("group:cable-tidy/{POT}");
+    let gone = format!("group:cable-tidy/{POT_90}");
+    let plate = format!("model:{BASE_PLATE}");
+    fs::write(
+        lib.site.main_clone.join(board::FILE),
+        format!("version: 1\nlater: kept\ncolumns:\n  designing: ['project:shelf-bracket', '{pot}', '{clips}', 'group:herb-planter/{SELF_WATERING}']\n  done: ['{gone}']\n  printing: ['{plate}', '{inner}', 'project:lamp-shade']\n"),
+    )
+    .unwrap();
+
+    let ids = lib.move_group("herb-planter", POT, "cable-tidy")["ids"].clone();
+    let fresh = ids[POT].as_str().unwrap();
+    assert_ne!(fresh, POT);
+    assert_eq!(ids[POT_90], POT_90);
+    assert_eq!(
+        lib.get("/api/board")["columns"],
+        json!({
+            "designing": ["project:shelf-bracket", format!("group:cable-tidy/{fresh}"), clips, format!("group:herb-planter/{SELF_WATERING}")],
+            "printing": [plate, gone, "project:lamp-shade"],
+        })
+    );
+    assert!(lib.board_file().contains("later: kept"));
+}
+
+#[test]
+fn a_moved_groups_new_name_is_the_pages_write_so_the_commit_offers_it() {
+    let lib = Lib::new();
+    lib.arrange("designing", json!(["project:shelf-bracket", format!("group:herb-planter/{POT}")]));
+    lib.move_group("herb-planter", POT, "cable-tidy");
+    assert_eq!(lib.get("/api/board")["columns"], json!({ "designing": ["project:shelf-bracket", format!("group:cable-tidy/{POT}")] }));
+    let files = lib.get("/api/commit")["files"].clone();
+    assert!(files.as_array().unwrap().iter().any(|f| f["path"] == board::FILE && f["mine"] == true), "{files}");
+}
+
+#[test]
+fn a_group_moves_whatever_the_board_says() {
+    let lib = Lib::new();
+    // No board: none is made.
+    lib.move_group("herb-planter", POT, "cable-tidy");
+    assert!(!lib.site.main_clone.join(board::FILE).exists());
+    // Not placed, or a file that cannot be read: left as it is, to the byte.
+    for text in ["version: 1 # by hand\ncolumns: {idea: ['project:tool-wall']}\n".to_string(), format!("version: 9\ncolumns: {{idea: ['group:cable-tidy/{POT}', 'group:herb-planter/{POT}']}}\n")] {
+        fs::write(lib.site.main_clone.join(board::FILE), &text).unwrap();
+        lib.move_group("cable-tidy", POT, "herb-planter");
+        assert_eq!(lib.board_file(), text);
+        lib.move_group("herb-planter", POT, "cable-tidy");
+        assert_eq!(lib.board_file(), text);
+    }
+    // Not even a file: the move is still made.
+    fs::remove_file(lib.site.main_clone.join(board::FILE)).unwrap();
+    fs::create_dir(lib.site.main_clone.join(board::FILE)).unwrap();
+    lib.move_group("cable-tidy", POT, "herb-planter");
+    assert!(lib.project("herb-planter")["tree"]["groups"].as_array().unwrap().iter().any(|g| g["id"] == POT));
 }
 
 #[test]

@@ -12,11 +12,14 @@
 //! **Cards** are named `project:<id>`, `group:<project>/<id>` or
 //! `model:<stem>`. What a name points at is the page's to know; here it is a
 //! line of text. A card is in one list at most: writing it into one column
-//! takes it out of the others.
+//! takes it out of the others. A group moved to another project changes its
+//! name here, and keeps its place ([`follow`]).
 //!
 //! **Safe writes**, as `crate::queue` does them: a write names the revision
 //! it was based on and is refused when the file changed since or cannot be
 //! read, and goes through a temporary file renamed over the old one.
+//! [`follow`] alone names none: it changes names where they stand, in the
+//! file as it is then, so there is no order it could lose.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -151,8 +154,36 @@ pub fn arrange(main_clone: &Path, base: &str, change: Arrange) -> Result<String,
         list.retain(|c| !named.contains(c));
     }
     file.columns.insert(column, cards);
+    Ok(save(main_clone, file)?)
+}
+
+/// Follows groups moved from project `from` to project `to` (`crate::moves`),
+/// `ids` being each one's id before and after: its card takes its new name
+/// where the old one stood. A card already listed under a new name was left
+/// by a group that is gone, and gives way. With none of them on the board, or
+/// a file that cannot be read, nothing is written.
+pub fn follow(main_clone: &Path, from: &str, to: &str, ids: &BTreeMap<String, String>) -> io::Result<()> {
+    let (Ok(mut file), _) = load(main_clone)? else { return Ok(()) };
+    let renamed: BTreeMap<String, String> = ids.iter().map(|(was, now)| (format!("group:{from}/{was}"), format!("group:{to}/{now}"))).collect();
+    if !file.columns.values().flatten().any(|c| renamed.contains_key(c)) {
+        return Ok(());
+    }
+    let taken: HashSet<&String> = renamed.values().collect();
+    for list in file.columns.values_mut() {
+        list.retain(|c| !taken.contains(c));
+        for card in list {
+            if let Some(now) = renamed.get(card) {
+                card.clone_from(now);
+            }
+        }
+    }
+    save(main_clone, file).map(|_| ())
+}
+
+/// Writes `file`, leaving out columns with no card; answers its revision.
+fn save(main_clone: &Path, mut file: BoardFile) -> io::Result<String> {
     file.columns.retain(|_, list| !list.is_empty());
-    let text = serde_yaml_ng::to_string(&file).map_err(|e| WriteError::Io(io::Error::other(e)))?;
+    let text = serde_yaml_ng::to_string(&file).map_err(io::Error::other)?;
     files::atomic_write(&main_clone.join(FILE), text.as_bytes())?;
     Ok(revision(text.as_bytes()))
 }

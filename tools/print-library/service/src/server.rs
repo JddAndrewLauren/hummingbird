@@ -334,11 +334,13 @@ fn touched(method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
         return vec![(supplies::FILE.to_string(), "Changed the supplies".to_string())];
     }
     if path == "/api/move" {
-        // A move writes the `library.yaml` it leaves and the one it reaches (#930).
+        // A move writes the `library.yaml` it leaves and the one it reaches
+        // (#930), and a moved group's card changes its name on the board.
         let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
         let mut ids: Vec<&str> = [&v["from"]["project"], &v["to"]["project"]].into_iter().filter_map(|p| p.as_str()).filter(|id| scan::is_project_id(id)).collect();
         ids.dedup();
-        return ids.into_iter().map(|id| (tree(id), format!("Moved things in {id}"))).collect();
+        let trees = ids.into_iter().map(|id| (tree(id), format!("Moved things in {id}")));
+        return trees.chain([(board::FILE.to_string(), "Arranged the board".to_string())]).collect();
     }
     let Some(rest) = path.strip_prefix("/api/projects/") else { return Vec::new() };
     let mut parts = rest.split('/');

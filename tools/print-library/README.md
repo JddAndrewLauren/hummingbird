@@ -702,6 +702,9 @@ columns:                  # by status; each column's cards, top first
 - **Order only.** A card's column is its status, in its write-up or its
   `library.yaml`, never this file: a card listed under a column it has left
   is passed over. Deleting the file loses the order and nothing else.
+- **A group moved to another project** keeps its place, and so do the groups
+  in it: the move renames their cards here. If this file cannot be read or
+  written the move still happens, and those cards come first.
 - **Never overwritten blind**, by `queue.yaml`'s rules above. While it cannot
   be read, cards still change column and the page says their order is not
   kept.
