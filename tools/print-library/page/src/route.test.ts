@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fileUrl } from "./library";
-import { parseRoute, routeHref } from "./route";
+import { parseRoute, parseView, routeHref, viewHref } from "./route";
 
 describe("the route", () => {
   it("reads a project and a model from the URL", () => {
@@ -21,6 +21,16 @@ describe("the route", () => {
       doc: null,
     });
     expect(routeHref(`http://h${opened}`, { project: null, model: null })).toBe("/?order=recent");
+  });
+});
+
+describe("the front page's view", () => {
+  it("is the cards unless the URL says the board, and is kept through a project", () => {
+    expect([parseView(""), parseView("?view=board"), parseView("?view=else")]).toEqual(["cards", "board", "cards"]);
+    const board = viewHref("http://h/?order=most", "board");
+    expect(board).toBe("/?order=most&view=board");
+    expect(routeHref(`http://h${board}`, { project: "phone-stand", model: null })).toBe("/?order=most&view=board&project=phone-stand");
+    expect(viewHref(`http://h${board}`, "cards")).toBe("/?order=most");
   });
 });
 

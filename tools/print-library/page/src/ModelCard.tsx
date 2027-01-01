@@ -5,7 +5,8 @@
 // #930 a project's model can be carried onto a group. Since #933 a
 // printable model's card carries "Add to queue" under its link. Since #953
 // it shows the unmet needs set on the model itself (`heldOf`); what it
-// inherits is on the page's head and in the viewer.
+// inherits is on the page's head and in the viewer. A model given a status
+// of its own on the board shows it.
 import type { ReactNode } from "react";
 import { StarMark, WithActs } from "./Acts";
 import { dragSource, type Drag } from "./drag";
@@ -13,6 +14,7 @@ import { formatList, type Model } from "./library";
 import type { Thing } from "./move";
 import { CardNeeds } from "./NeedsList";
 import type { Held } from "./needs";
+import { StatusPill } from "./ProjectCard";
 import { QueueButton } from "./QueueButton";
 import { Thumb } from "./Thumb";
 
@@ -45,6 +47,11 @@ export function ModelCard({ model, href, onOpen, acts, drag, thingOf, held = [] 
               {model.archived ? "archived · " : ""}
               {formatList(model)}
             </div>
+            {model.status && (
+              <div>
+                <StatusPill status={model.status} />
+              </div>
+            )}
             <CardNeeds held={held} />
           </div>
         </a>

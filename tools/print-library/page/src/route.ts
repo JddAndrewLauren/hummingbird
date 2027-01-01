@@ -4,7 +4,8 @@
 // model's viewer over whatever is beneath it (a project, or the front page
 // for a loose model), `&doc=<path>` opens a document in the reader over the
 // same (#928), `?order=` stays the front page's order (#926), and
-// `?ready=1` keeps its Ready to print filter on (#953).
+// `?ready=1` keeps its Ready to print filter on (#953), and `?view=board`
+// draws the front page as the board (`BoardView.tsx`).
 
 export interface Route {
   project: string | null;
@@ -31,6 +32,21 @@ export function readyHref(current: string, ready: boolean): string {
   const url = new URL(current);
   if (ready) url.searchParams.set("ready", "1");
   else url.searchParams.delete("ready");
+  return url.pathname + url.search;
+}
+
+/** The front page's two views: the cards in a grid, or the board. */
+export type View = "cards" | "board";
+
+export function parseView(search: string): View {
+  return new URLSearchParams(search).get("view") === "board" ? "board" : "cards";
+}
+
+/** The URL of `current` showing `view`. */
+export function viewHref(current: string, view: View): string {
+  const url = new URL(current);
+  if (view === "board") url.searchParams.set("view", "board");
+  else url.searchParams.delete("view");
   return url.pathname + url.search;
 }
 

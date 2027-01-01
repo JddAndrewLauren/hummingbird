@@ -13,7 +13,7 @@
 //!   `HEAD` and `OPTIONS`) whose `Origin` is not its own page's.
 //!
 //! It writes each project's `library.yaml` (#929, #930, #932), the notebook's
-//! `queue.yaml` (#933) and `supplies.yaml` (#954), and markdown in the main clone (#931): a write-up's
+//! `queue.yaml` (#933), `supplies.yaml` (#954) and `board.yaml`, and markdown in the main clone (#931): a write-up's
 //! fields, a write-up's or a note's whole text, and a new project's
 //! write-up. Keeping a download (`crate::inbox`) also writes one model file
 //! to the synced folder and its README to the main clone. Every write obeys the safe-write rule (`crate::groups`,
@@ -50,6 +50,10 @@
 //!     starred?, archived?}` (#932): stars or archives the project itself,
 //!     or the group or model (a stem) named; 404 for a model with no file in
 //!     the project;
+//!   - `PATCH /api/projects/<id>/status` `{revision, group | model, status}`:
+//!     gives a group or a model a status of its own, an empty one clearing
+//!     it; the targets and statuses are the flags'. The project's own is its
+//!     write-up's;
 //!   - `POST /api/projects/<id>/needs` `{revision, group? | model?, text}`
 //!     (#953): adds a free-form need to the project itself, or to the group
 //!     or model named. With `supply` in place of `text` (#954) the need
@@ -97,6 +101,11 @@
 //!     being the index the row moves to;
 //!   - `DELETE /api/queue/<index>` `{revision}`;
 //!   - `POST /api/queue/clear-printed` `{revision}`.
+//!
+//! - The board's order (`crate::board`): `GET /api/board` answers
+//!   `{"revision", "error", "columns": {status: [card, ...]}}`, and `PATCH
+//!   /api/board` `{revision, column, cards}` sets one column's, answering
+//!   `{"board": <read afresh>, "revision": <the one the write itself left>}`.
 //!
 //!   Statuses as for the group writes, 404 being a row that is not there.
 //! - `GET /api/source/<path>`: a markdown document's raw text for editing
@@ -168,7 +177,7 @@ use crate::edit::{self, Field};
 use crate::files::{self, WriteError};
 use crate::inbox::{self, InboxError};
 use crate::new_project::{self, NewError};
-use crate::{groups, moves, needs, print_time, queue, scan, supplies};
+use crate::{board, groups, moves, needs, print_time, queue, scan, supplies};
 use crate::watch::{self, Hub};
 
 /// The change stream's content type: an answer with it is a stream to hold
@@ -317,6 +326,9 @@ fn touched(method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
     if path == "/api/queue" || path.starts_with("/api/queue/") {
         return vec![(queue::FILE.to_string(), "Changed the print queue".to_string())];
     }
+    if path == "/api/board" {
+        return vec![(board::FILE.to_string(), "Arranged the board".to_string())];
+    }
     if path.starts_with("/api/supplies/") {
         return vec![(supplies::FILE.to_string(), "Changed the supplies".to_string())];
     }
@@ -333,6 +345,7 @@ fn touched(method: &str, path: &str, body: &[u8]) -> Vec<(String, String)> {
     let what = match parts.next() {
         Some("groups" | "wanted") => format!("Arranged the groups of {id}"),
         Some("flags") => format!("Starred or archived in {id}"),
+        Some("status") => format!("Changed statuses in {id}"),
         Some("needs") => format!("Changed the needs of {id}"),
         _ => return Vec::new(),
     };
@@ -455,6 +468,9 @@ fn route(site: &Site, method: &str, path: &str, body: &[u8]) -> Reply {
     }
     if let Some(rest) = path.strip_prefix("/api/queue").filter(|r| r.is_empty() || r.starts_with('/')) {
         return queue_route(site, method, rest, body);
+    }
+    if path == "/api/board" {
+        return board_route(&site.main_clone, method, body);
     }
     if let Some(id) = path.strip_prefix("/api/supplies/") {
         if method != "PATCH" {
@@ -657,11 +673,12 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         ("PATCH", [_, "groups", _]) => "patch",
         ("POST", [_, "wanted"]) => "wanted",
         ("PATCH", [_, "flags"]) => "flags",
+        ("PATCH", [_, "status"]) => "status",
         ("POST", [_, "needs"]) => "need",
         ("PATCH", [_, "needs", _]) => "need patch",
         ("DELETE", [_, "needs", _]) => "need removal",
         ("POST", [_, "needs", _, "fail"]) => "need failure",
-        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"] | [_, "flags"] | [_, "needs"] | [_, "needs", _] | [_, "needs", _, "fail"]) => return Reply::text(405, "method not allowed"),
+        (_, [_, "groups"] | [_, "groups", _] | [_, "wanted"] | [_, "flags"] | [_, "status"] | [_, "needs"] | [_, "needs", _] | [_, "needs", _, "fail"]) => return Reply::text(405, "method not allowed"),
         _ => return Reply::text(404, "no such route"),
     };
     let Some(id) = percent_decode(parts[0]).filter(|id| scan::is_project_id(id)) else {
@@ -705,6 +722,10 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
         "flags" => targeted::<groups::Flags>(body).and_then(|(rev, target, flags)| {
             let stems = stems()?;
             Ok(groups::set_flags(&dir, &rev, &target, flags, &stems).map(plain))
+        }),
+        "status" => targeted::<groups::StatusChange>(body).and_then(|(rev, target, change)| {
+            let stems = stems()?;
+            Ok(groups::set_status(&dir, &rev, &target, &change, &stems).map(plain))
         }),
         "need" => targeted::<needs::NewNeed>(body).and_then(|(rev, target, new)| {
             let stems = stems()?;
@@ -762,7 +783,7 @@ fn group_write(site: &Site, method: &str, rest: &str, body: &[u8]) -> Reply {
                     Err(e) => return Reply::text(500, &format!("reading {}: {e}", queue::FILE)),
                 }
             }
-            Reply { status: if matches!(route, "patch" | "flags" | "need patch" | "need removal" | "need failure") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
+            Reply { status: if matches!(route, "patch" | "flags" | "status" | "need patch" | "need removal" | "need failure") { 200 } else { 201 }, content_type: "application/json", body: json.to_string().into_bytes() }
         }
         Ok(None) => Reply::text(404, "no such project"),
         Err(e) => Reply::text(500, &format!("scan failed: {e}")),
@@ -797,6 +818,38 @@ fn queue_status(e: &queue::WriteError) -> u16 {
         queue::WriteError::NoRow(_) => 404,
         queue::WriteError::Invalid(_) => 422,
         queue::WriteError::Io(_) => 500,
+    }
+}
+
+/// The board's order (`crate::board`).
+fn board_route(main_clone: &Path, method: &str, body: &[u8]) -> Reply {
+    let now = || board::read(main_clone).map_err(|e| Reply::text(500, &format!("reading {}: {e}", board::FILE)));
+    match method {
+        "GET" | "HEAD" => match now() {
+            Ok(b) => Reply::json(200, json!(b)),
+            Err(reply) => reply,
+        },
+        "PATCH" => {
+            let change: Based<board::Arrange> = match body_of(body) {
+                Ok(c) => c,
+                Err(reply) => return reply,
+            };
+            match board::arrange(main_clone, &change.revision, change.change) {
+                Ok(left) => match now() {
+                    Ok(b) => Reply::json(200, json!({ "board": b, "revision": left })),
+                    Err(reply) => reply,
+                },
+                Err(e) => {
+                    let status = match e {
+                        board::WriteError::Stale | board::WriteError::Broken(_) => 409,
+                        board::WriteError::Invalid(_) => 422,
+                        board::WriteError::Io(_) => 500,
+                    };
+                    Reply::text(status, &e.to_string())
+                }
+            }
+        }
+        _ => Reply::text(405, "method not allowed"),
     }
 }
 

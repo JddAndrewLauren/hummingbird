@@ -12,8 +12,11 @@
 //! display order, and a group's `parent` is another group's id or null (the
 //! project's top level). One of five kinds ([`KINDS`]). Among the iterations
 //! under one parent exactly one is `current` and the rest `superseded`; the
-//! writes here keep that true ([`settle_iterations`]). A part may carry a
-//! `status` from the write-up's vocabulary ([`STATUSES`]).
+//! writes here keep that true ([`settle_iterations`]).
+//!
+//! **Status.** Any group or model entry may carry a `status` from the
+//! write-up's vocabulary ([`STATUSES`], [`set_status`]): it is then a card of
+//! its own on the page's board. Without one it has its project's.
 //!
 //! **Models.** An entry places a model (a stem, repo-relative) in a group.
 //! An unlisted model sits at the top level. An entry whose file is gone is
@@ -78,7 +81,7 @@ pub const VERSION: u32 = 1;
 /// The five kinds, in the order the page sections them.
 pub const KINDS: &[&str] = &["design", "part", "variation", "iteration", "group"];
 
-/// The write-up's status vocabulary, which a part's `status` shares.
+/// The write-up's status vocabulary, which a group's or a model's `status` shares.
 pub const STATUSES: &[&str] = &["idea", "researching", "designing", "printing", "done", "shelved"];
 
 /// The revision of a project with no `library.yaml`.
@@ -140,7 +143,7 @@ pub struct Group {
     /// Iterations only: `current` or `superseded`.
     #[serde(default)]
     pub state: Option<String>,
-    /// Parts only, optional: one of [`STATUSES`].
+    /// Optional: one of [`STATUSES`].
     #[serde(default)]
     pub status: Option<String>,
     #[serde(default)]
@@ -163,6 +166,9 @@ pub struct ModelEntry {
     pub name: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
+    /// Optional: one of [`STATUSES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
     #[serde(default)]
     pub starred: bool,
     #[serde(default)]
@@ -238,11 +244,12 @@ pub struct MissingView {
     pub archived: bool,
 }
 
-/// Where an entry puts an existing model, its flags (#932) and needs (#953).
+/// Where an entry puts an existing model, its status, flags (#932) and needs (#953).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Placed {
     /// The resolved group; `None` is the top level.
     pub group: Option<String>,
+    pub status: Option<String>,
     pub starred: bool,
     pub archived: bool,
     pub needs: Vec<NeedView>,
@@ -306,8 +313,8 @@ fn read_with_bytes(project_dir: &Path) -> io::Result<(Read, Option<Vec<u8>>)> {
 
 /// What the scan shows of `read`, given the stems that have files.
 /// Returns the tree, and each existing stem's entry: its group (the
-/// resolved one), flags and needs. A stem with no entry is at the top
-/// level, with neither.
+/// resolved one), status, flags and needs. A stem with no entry is at the
+/// top level, with none of them.
 pub fn view(read: &Read, stems: &HashSet<String>) -> (Tree, BTreeMap<String, Placed>) {
     let mut placed = BTreeMap::new();
     let empty = |revision: String, error: Option<String>| Tree {
@@ -353,7 +360,7 @@ pub fn view(read: &Read, stems: &HashSet<String>) -> (Tree, BTreeMap<String, Pla
     for m in &file.models {
         let group = known(&m.group);
         if stems.contains(&m.path) {
-            placed.entry(m.path.clone()).or_insert(Placed { group, starred: m.starred, archived: m.archived, needs: needs::view(&m.needs) });
+            placed.entry(m.path.clone()).or_insert(Placed { group, status: m.status.clone(), starred: m.starred, archived: m.archived, needs: needs::view(&m.needs) });
         } else {
             let name = m.name.clone().unwrap_or_else(|| m.path.rsplit('/').next().unwrap_or(&m.path).to_string());
             missing.push(MissingView { path: m.path.clone(), name, group, starred: m.starred, archived: m.archived });
@@ -584,6 +591,30 @@ pub fn set_flags(project_dir: &Path, base: &str, target: &Target, flags: Flags, 
     })
 }
 
+/// A status write's change: one of [`STATUSES`], or empty to clear it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StatusChange {
+    pub status: String,
+}
+
+/// Gives a group or a model a status of its own, or clears it. A model's
+/// sits on its entry, by [`set_flags`]' rules. The project's own status is
+/// its write-up's, which `crate::edit` writes.
+pub fn set_status(project_dir: &Path, base: &str, target: &Target, change: &StatusChange, stems: &HashSet<String>) -> Result<Wrote<()>, WriteError> {
+    let status = check_status(&change.status)?;
+    edit(project_dir, base, |file| {
+        match target {
+            Target::Project => return Err(WriteError::Invalid("name a `group` or a `model`; a project's status is in its write-up".into())),
+            Target::Group(id) => group_mut(file, id)?.status = status,
+            Target::Model(path) => {
+                entry_mut(file, path, stems)?.status = status;
+                drop_bare_entry(project_dir, file, path);
+            }
+        }
+        Ok(())
+    })
+}
+
 /// The group `id` of `file`.
 pub(crate) fn group_mut<'a>(file: &'a mut LibraryFile, id: &str) -> Result<&'a mut Group, WriteError> {
     file.groups.iter_mut().find(|g| g.id == id).ok_or_else(|| WriteError::NoGroup(id.to_string()))
@@ -603,6 +634,7 @@ pub(crate) fn entry_mut<'a>(file: &'a mut LibraryFile, path: &str, stems: &HashS
                 group: None,
                 name: None,
                 note: None,
+                status: None,
                 starred: false,
                 archived: false,
                 needs: Vec::new(),
@@ -615,7 +647,7 @@ pub(crate) fn entry_mut<'a>(file: &'a mut LibraryFile, path: &str, stems: &HashS
 }
 
 /// Drops model `path`'s entry if it carries nothing: no group, name, note,
-/// flag, need or unknown key. An unlisted model is the same thing, but only
+/// status, flag, need or unknown key. An unlisted model is the same thing, but only
 /// where the entry is not what places the model in this project: one moved
 /// in by its entry alone keeps it (`crate::moves::placed_by_entry`).
 pub(crate) fn drop_bare_entry(project_dir: &Path, file: &mut LibraryFile, path: &str) {
@@ -623,7 +655,7 @@ pub(crate) fn drop_bare_entry(project_dir: &Path, file: &mut LibraryFile, path: 
         return;
     }
     file.models.retain(|m| {
-        m.path != path || m.group.is_some() || m.name.is_some() || m.note.is_some() || m.starred || m.archived || !m.needs.is_empty() || !m.extra.is_empty()
+        m.path != path || m.group.is_some() || m.name.is_some() || m.note.is_some() || m.status.is_some() || m.starred || m.archived || !m.needs.is_empty() || !m.extra.is_empty()
     });
 }
 
@@ -669,9 +701,6 @@ pub fn update_group(project_dir: &Path, base: &str, id: &str, patch: GroupPatch)
             let kind = check_kind(kind)?;
             let was = std::mem::replace(&mut file.groups[i].kind, kind.clone());
             if was != kind {
-                if was == "part" {
-                    file.groups[i].status = None;
-                }
                 if was == "iteration" {
                     file.groups[i].state = None;
                 }
@@ -680,16 +709,7 @@ pub fn update_group(project_dir: &Path, base: &str, id: &str, patch: GroupPatch)
             }
         }
         if let Some(status) = &patch.status {
-            let status = status.trim();
-            if status.is_empty() {
-                file.groups[i].status = None;
-            } else if file.groups[i].kind != "part" {
-                return Err(WriteError::Invalid("only a part carries a status".into()));
-            } else if !STATUSES.contains(&status) {
-                return Err(WriteError::Invalid(format!("`{status}` is not a status; one of {}", STATUSES.join(", "))));
-            } else {
-                file.groups[i].status = Some(status.to_string());
-            }
+            file.groups[i].status = check_status(status)?;
         }
         if let Some(state) = &patch.state {
             if file.groups[i].kind != "iteration" {
@@ -771,6 +791,16 @@ fn check_kind(kind: &str) -> Result<String, WriteError> {
         Ok(kind.to_string())
     } else {
         Err(WriteError::Invalid(format!("`{kind}` is not a kind; one of {}", KINDS.join(", "))))
+    }
+}
+
+/// A status as it is kept: empty clears it, and any word outside
+/// [`STATUSES`] is refused.
+fn check_status(status: &str) -> Result<Option<String>, WriteError> {
+    match status.trim() {
+        "" => Ok(None),
+        s if STATUSES.contains(&s) => Ok(Some(s.to_string())),
+        s => Err(WriteError::Invalid(format!("`{s}` is not a status; one of {}", STATUSES.join(", ")))),
     }
 }
 

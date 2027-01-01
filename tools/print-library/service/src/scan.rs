@@ -152,6 +152,8 @@ pub struct Model {
     pub preview: Option<String>,
     /// The group its `library.yaml` entry places it in; `None` is the top level.
     pub group: Option<String>,
+    /// Its entry's own status; `None` is its project's.
+    pub status: Option<String>,
     /// Its entry's flags (#932); `false` without one.
     pub starred: bool,
     pub archived: bool,
@@ -360,7 +362,7 @@ fn project_owned(main_clone: &Path, models: &Path, id: &str, owners: &BTreeMap<S
         tree.missing.retain(|m| moves::safe_stem(&m.path));
         for m in &mut model_list {
             if let Some(at) = placed.get(&m.path) {
-                (m.group, m.starred, m.archived, m.needs) = (at.group.clone(), at.starred, at.archived, at.needs.clone());
+                (m.group, m.status, m.starred, m.archived, m.needs) = (at.group.clone(), at.status.clone(), at.starred, at.archived, at.needs.clone());
             }
         }
         let gone = groups::gone_groups(&tree);
@@ -419,7 +421,7 @@ fn group(files: Vec<(String, std::path::PathBuf)>) -> Vec<Model> {
                 Some((f, n)) => (f.to_string(), n.to_string()),
                 None => (String::new(), path.clone()),
             };
-            Model { path, name, folder, formats, preview, group: None, starred: false, archived: false, needs: Vec::new() }
+            Model { path, name, folder, formats, preview, group: None, status: None, starred: false, archived: false, needs: Vec::new() }
         })
         .collect()
 }

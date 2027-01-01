@@ -1,6 +1,6 @@
 // A group as a card inside its parent (#929): a strip of up to four
 // thumbnails from the models below it, its kind's glyph, its name, the
-// iteration's state or the part's status, its description, and what it
+// iteration's state, its own status if it has one, its description, and what it
 // holds, and (#933) how many below it are in the print queue. A superseded
 // iteration is struck through. Clicking opens it. Since #932 a starred
 // group shows the star, an archived one is drawn dimmed, and `acts` (star,
@@ -55,7 +55,8 @@ export function GroupCard({ node, href, onOpen, acts, drag, thing, held = [] }: 
             {g.name}
           </h3>
           {node.archived && <span className="tag">archived</span>}
-          {g.state ? <StatePill state={g.state} /> : g.status ? <StatusPill status={g.status} /> : null}
+          {g.state && <StatePill state={g.state} />}
+          {g.status && <StatusPill status={g.status} />}
         </div>
         {g.note && <p className="clamp2">{g.note}</p>}
         <span className="hb-meta">{holds.join(" · ")}</span>

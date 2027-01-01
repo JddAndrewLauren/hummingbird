@@ -88,6 +88,10 @@ glossary and is not this tool's.
 - **Print queue**: the models waiting to be printed, each a **row** with a
   quantity and a state (queued, printing, printed), in the notebook's
   `queue.yaml`. The library's own; never a hummingbird item.
+- **Board**: the front page's other view, one **column** per status.
+- **Piece**: a group or a model, as the board carries it. One with a status
+  of its own has a **card** there, like a project; any other **rides** on the
+  card of the nearest thing above it that has one.
 - **Note**: a markdown file in the notebook's knowledge base (`kb/`) or its
   resources (`resources/`); its title is its first `# ` heading.
 - **Document**: a write-up or a note, as the reader opens it.
@@ -207,6 +211,30 @@ browser.
 - **Recent**: the project's newest commit, or a newer model file in the
   synced model folder.
 
+**Cards | Board** above the projects switches to the **board**
+(`?view=board`): a column per status, and a card for every live project, its
+pieces listed on it.
+
+- **Drag a project** to another column to change its write-up's status.
+- **Drag a piece** (any group or model) off its card into a column and it
+  takes that status and becomes a card of its own. Drop it back on the card
+  it came from, or press **Put back**, and it gives the status up. A piece
+  only changes status here; Move (below) is what changes its place in the
+  library, or its project.
+- **Order within a column** is kept in the notebook's `board.yaml` (below).
+  A card not placed there yet comes first. A project with no status, or an
+  unknown one, sits in idea.
+- **Not on it**: archived things, and superseded iterations with no status
+  of their own. The printing column says nothing of the print queue.
+- **Without a mouse**: Shift and an arrow key move the card or piece in
+  focus. A finger scrolls. Escape puts back what is being carried.
+
+It behaves like a physical board, mildly: a card takes a small tug to come
+off, swings from where it is held, and nudges the cards it passes over
+(`page/src/board-physics.ts` has the model). With reduced motion set on the
+computer, cards are simply placed. A move is drawn at once and then saved;
+a refused one goes back, and the page says why.
+
 A write-up with no front matter, or front matter that is never closed, still
 gets a card with what could be read (`service/src/writeup.rs`).
 
@@ -244,7 +272,8 @@ Since #929 a project page is an **outline** of the project's groups on the
 left (each row folding, with a live count of the models and wanted models
 below it), **breadcrumbs** across the top, and the open level on the right:
 the project's top level, or a group with its name, description, kind, a
-part's status and an iteration's state, each edited where it is shown.
+part's status (any group's, once the board gave it one) and an iteration's
+state, each edited where it is shown.
 Under it come its child groups as cards, sectioned by kind with the kind's
 meaning, then the files directly in it, its wanted models, and entries
 whose file is gone (shown as missing). **New** (the header's button, or
@@ -439,7 +468,8 @@ or renames anything.
 `Host` is not a loopback name with its own port, and refuses a write whose
 `Origin` is not its own page (`service/src/server.rs`). Besides commits
 (#934), it writes these files in the notebook: each project's
-`library.yaml`, the notebook's `queue.yaml` and `supplies.yaml` (all below),
+`library.yaml`, the notebook's `queue.yaml`, `supplies.yaml` and `board.yaml`
+(all below),
 and markdown (write-ups and notes, as above, and a kept download's README).
 Two things write model files, in the synced folder only: the automatic
 gather (above), and Keep, which puts a download in a new folder. Neither
@@ -474,6 +504,9 @@ The routes:
   starred?, archived?}` stars or archives the project itself, or the group
   or model (a stem with a file in the project) named, with the same
   answers; 404 for a group or model that is not there.
+- `PATCH /api/projects/<id>/status`: `{revision, group | model, status}`
+  gives the group or model named a status of its own, an empty one clearing
+  it, with the flags' answers. A project's own status is its write-up's.
 - `POST /api/projects/<id>/needs` (#953): `{revision, group? | model?,
   text}` adds a need to the project itself, or to the group or model (a stem
   with a file in the project) named, and answers its `id`; `PATCH
@@ -538,6 +571,9 @@ The routes:
   `DELETE /api/queue/<index>` `{revision}` and `POST
   /api/queue/clear-printed` `{revision}`. Each row carries its print
   `time`. Each write answers the queue read afresh; the statuses are the group writes'.
+- `GET /api/board` and `PATCH /api/board` `{revision, column, cards}`: the
+  board's order, and one column's set afresh. The write answers `{board,
+  revision}`; the statuses are the group writes'.
 
 Each write names the revision it was based on and is answered 409, with
 the file as it is now, when the file changed on disk since; the routes'
@@ -647,6 +683,28 @@ supplies:                 # in the order they were added
 - **Never overwritten blind**, by `queue.yaml`'s rules above. While the file
   cannot be read, needs naming a supply say so and count as unmet.
 
+## board.yaml
+
+The order of the board's cards lives in `board.yaml` at the root of the main
+clone (`service/src/board.rs` is the reader and writer). With no file no
+card is placed; the first card put down writes it. Version 1:
+
+```yaml
+version: 1                # required; another version is not read
+columns:                  # by status; each column's cards, top first
+  designing:
+    - project:example                         # a project's folder
+    - group:example/g4k7q2x                   # a group's id in its library.yaml
+    - model:projects/example/models/box-85mm  # a model's stem
+```
+
+- **Order only.** A card's column is its status, in its write-up or its
+  `library.yaml`, never this file: a card listed under a column it has left
+  is passed over. Deleting the file loses the order and nothing else.
+- **Never overwritten blind**, by `queue.yaml`'s rules above. While it cannot
+  be read, cards still change column and the page says their order is not
+  kept.
+
 - `GET /api/events`: the change stream (#935), server-sent events. The
   service watches the main clone, the synced model folder and the inbox and sends one
   `change` event per run of changes (a checkout or a gather run is one), so
@@ -695,7 +753,7 @@ groups:                   # array order is display order
     parent: null          # another group's id, or null for the top level
     note: null            # its description
     state: null           # iteration only: current | superseded
-    status: null          # part only, optional: idea, researching, designing, printing, done, shelved
+    status: null          # optional: idea, researching, designing, printing, done, shelved
     starred: false
     archived: false
     needs: []             # as the project's
@@ -704,6 +762,7 @@ models:                   # only models placed somewhere; an unlisted model sits
     group: g4k7q2x
     name: null            # display-name override (shown for a missing entry)
     note: null
+    status: designing     # as a group's; left out when it has none
     starred: false
     archived: false
     needs: []             # as the project's
@@ -739,6 +798,9 @@ wanted:                   # models with no file yet
   live things: an archived model, or one inside an archived group, is not
   counted, though an archived group still counts what it holds. The scan
   returns archived things, marked.
+- **Status.** A group or a model with one has its own card on the board. It
+  stays when a group changes kind, and an entry carrying only a status is
+  kept.
 - **Needs** (#953) sit on the project, a group or a model entry, and move
   with the group or model that carries them, to another project too. An
   entry carrying only needs is kept. A wanted model carries none, and the

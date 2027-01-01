@@ -12,6 +12,8 @@
 // (`SuppliesList`), and a refused write is said above the order (`notice`).
 // The download inbox (`InboxSection`) sits above it all when something
 // waits, whatever the filter; the notice goes under it, by what it is about.
+// The order bar starts with the switch to the front page's other view, the
+// board (`views`, `ViewSwitch`).
 // Pure: it draws what it is given, so the tests render it without a server.
 import { Box, Printer } from "lucide-react";
 import type { ReactNode } from "react";
@@ -59,11 +61,13 @@ export interface ShelfProps {
   notice?: string | null;
   /** The download inbox. */
   inbox?: ReactNode;
+  /** The switch between this view and the board. */
+  views?: ReactNode;
 }
 
 const nothing = () => {};
 
-export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, ready = false, onReady = nothing, actsFor, looseActsFor, placeHref = () => "#", onPlace = nothing, notice = null, inbox }: ShelfProps) {
+export function Shelf({ projects, order, onOrder, now, loose = [], projectHref = (p) => `?project=${encodeURIComponent(p.id)}`, onProject = nothing, modelHref = () => "#", onModel = nothing, starred = [], starredHref = () => "#", onStarred = nothing, showArchived = false, onShowArchived = nothing, ready = false, onReady = nothing, actsFor, looseActsFor, placeHref = () => "#", onPlace = nothing, notice = null, inbox, views }: ShelfProps) {
   const printable = projects.filter(isReady);
   const shown = ready ? printable : showArchived ? projects : projects.filter((p) => !p.tree.archived);
   return (
@@ -75,6 +79,7 @@ export function Shelf({ projects, order, onOrder, now, loose = [], projectHref =
         </p>
       )}
       <div className="order-bar" role="group" aria-label="Order">
+        {views}
         <span className="hb-meta">Order</span>
         {ORDERS.map((o) => (
           <button key={o.id} type="button" className={`chip${o.id === order ? " on" : ""}`} aria-pressed={o.id === order} onClick={() => onOrder(o.id)}>

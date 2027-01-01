@@ -2,7 +2,7 @@
 // outline of its groups on the left, and on the right the open level: the
 // project's top level (the write-up's header, with a way to read the whole
 // write-up in the reader, #928) or a group (its
-// name, description, kind, a part's status and an iteration's state, each
+// name, description, kind, status (a part's, or one given on the board) and an iteration's state, each
 // edited in place). Under either: its child groups as cards, sectioned by
 // kind with the kind's one-line meaning, then the files directly in it,
 // the wanted models (no file yet) and the entries whose file is gone.
@@ -339,9 +339,9 @@ function GroupHead({ node, revision, onEdit, acts, extra }: { node: Node; revisi
         ) : (
           <span className="tag">{node.kind}</span>
         )}
-        {node.kind === "part" &&
+        {(node.kind === "part" || g.status) &&
           (edit ? (
-            <select className={`pill sel st-${g.status ?? "none"}`} aria-label="Status" title="The part's status" value={g.status ?? ""} onChange={(e) => edit({ status: e.target.value }).catch(nothing)}>
+            <select className={`pill sel st-${g.status ?? "none"}`} aria-label="Status" title="Its own status" value={g.status ?? ""} onChange={(e) => edit({ status: e.target.value }).catch(nothing)}>
               <option value="">no status</option>
               {PART_STATUSES.map((s) => (
                 <option key={s} value={s}>

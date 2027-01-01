@@ -463,7 +463,7 @@ fn move_wanted_across(from: &mut LibraryFile, to: &mut LibraryFile, id: &str, de
 }
 
 fn entry_for(model: &str, group: Option<&str>) -> ModelEntry {
-    ModelEntry { path: model.to_string(), group: group.map(str::to_string), name: None, note: None, starred: false, archived: false, needs: Vec::new(), extra: BTreeMap::new() }
+    ModelEntry { path: model.to_string(), group: group.map(str::to_string), name: None, note: None, status: None, starred: false, archived: false, needs: Vec::new(), extra: BTreeMap::new() }
 }
 
 #[cfg(test)]

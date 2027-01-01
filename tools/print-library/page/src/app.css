@@ -523,3 +523,70 @@ input.ed-field.test-checks { width: 100%; letter-spacing: normal; }
 /* The one row is the stage's height, so a tall picture shrinks to fit. */
 .viewer .nopreview { grid-template-rows: minmax(0, 1fr); }
 .viewer .nopreview img { max-width: 100%; max-height: 100%; object-fit: contain; }
+
+/* --- the board -----------------------------------------------------------
+   One scrolling surface with a lane per status. Cards are placed by this
+   layout and nothing else; what moves them is a transform written past
+   React (board-motion.ts), so no card here has a transform transition or a
+   hover transform of its own. The gap between cards is board-physics.ts's
+   GAP. */
+.views { display: inline-flex; gap: var(--space-2); padding-right: var(--space-5); }
+.board-hint { font: var(--type-body-sm); }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.col.boarding { height: 100vh; }
+.col.boarding .main { min-height: 0; display: flex; flex-direction: column; padding-bottom: 0; }
+.board { flex: 1; min-height: 0; overflow: auto; margin: 0 calc(-1 * var(--gutter-page)); padding: 0 var(--gutter-page); }
+.board-columns { position: relative; display: grid; grid-template-columns: repeat(6, minmax(220px, 1fr)); gap: var(--space-5); min-width: min-content; min-height: 100%; user-select: none; -webkit-user-select: none; }
+.board-column { display: flex; flex-direction: column; min-width: 0; padding: 0 var(--space-3) var(--space-10); border-radius: var(--radius-xl); background: var(--surface-quiet); }
+.board-column > header { display: flex; align-items: center; justify-content: space-between; padding: var(--space-5) var(--space-3); }
+.board-column h2 { letter-spacing: var(--tracking-meta); font: var(--type-meta); }
+.board-column:has([data-lit]) { outline: 1px solid var(--border-strong); outline-offset: -1px; }
+.board-lane { flex: 1; display: flex; flex-direction: column; gap: var(--space-5); }
+
+.board-card { position: relative; flex: none; display: grid; gap: var(--space-4); padding: var(--space-5); cursor: grab; transition: box-shadow var(--dur-fast) var(--ease-flit); }
+.board-card:hover { box-shadow: var(--shadow-2); }
+.board-card[data-fixed], .rider[data-fixed] { cursor: default; }
+.board-card h3 { font: var(--type-h3); overflow-wrap: anywhere; }
+.board-card.group h3, .board-card.model h3 { font: var(--weight-semibold) var(--size-body-sm)/1.3 var(--font-sans); letter-spacing: 0; }
+.board-open { min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); color: inherit; text-decoration: none; cursor: inherit; }
+.board-open.piece { justify-content: flex-start; align-items: center; }
+.put-back { position: absolute; top: 6px; right: 6px; display: none; padding: 2px; border-radius: var(--radius-md); background: var(--surface-card); box-shadow: var(--shadow-1); }
+.board-card:hover > .put-back, .board-card:focus-within > .put-back { display: block; }
+.carrying .put-back, .board-carried .put-back { display: none !important; }
+.board-open.piece .thumb { flex: none; width: 52px; border-radius: var(--radius-md); }
+.piece-name { min-width: 0; display: grid; gap: var(--space-1); }
+.piece-name .where { font: var(--type-body-sm); color: var(--text-muted); overflow-wrap: anywhere; }
+.board-card .thumb .none .hb-meta { display: none; }
+
+/* The pieces on a card. */
+.riders { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); min-width: 0; }
+.riders .riders { padding-left: var(--space-5); }
+.rider { display: flex; align-items: center; min-width: 0; border-radius: var(--radius-md); background: var(--surface-card); cursor: grab; transition: background var(--dur-fast) var(--ease-flit), box-shadow var(--dur-fast) var(--ease-flit); }
+.rider:hover { background: var(--surface-quiet); }
+.rider-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-4); min-height: 36px; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1); color: var(--text-secondary); text-decoration: none; cursor: inherit; }
+.rider-open:hover { color: var(--text-primary); }
+.rider-open .nm { flex: 1; min-width: 0; font: var(--type-body-sm); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rider .thumb { flex: none; width: 32px; border-radius: var(--radius-sm); }
+.rider .tw { display: grid; place-items: center; flex: none; width: 24px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-muted); }
+.rider .tw:hover { color: var(--text-primary); }
+.rider .tw svg { transition: transform var(--dur-fast) var(--ease-flit); }
+.rider .tw[aria-expanded="true"] svg { transform: rotate(90deg); }
+.riders-more { min-height: 28px; padding: 0 var(--space-3); border: 0; background: none; text-align: left; }
+.riders-more:hover { color: var(--text-primary); }
+
+/* While something is carried: the place it left is empty, and what it would
+   land on gets more solid. */
+.board-card[data-away] { visibility: hidden; }
+.rider[data-away] { background: var(--surface-sunken); }
+.rider[data-away] > * { visibility: hidden; }
+.board-card[data-lit] { outline: 2px solid var(--text-brand); outline-offset: -2px; }
+.board-slot { position: absolute; left: 0; top: 0; border: 1px dashed var(--border-strong); border-radius: var(--radius-card); background: var(--surface-sunken); pointer-events: none; }
+.carrying, .carrying * { cursor: grabbing; }
+/* Off the board: over everything but a sheet, and it drops its shadow as it
+   lands. */
+.board-carried { position: fixed; left: 0; top: 0; z-index: 45; pointer-events: none; will-change: transform; }
+.board-carried[data-off], .board-card[data-aloft] { box-shadow: var(--shadow-3); }
+.board-card[data-aloft], .rider[data-aloft] { z-index: 2; }
+.rider[data-aloft] { position: relative; }
+/* The header stays in view over the cards, so its tint sits on an opaque page. */
+.board-column > header { position: sticky; top: 0; z-index: 3; border-radius: var(--radius-xl); background: linear-gradient(var(--surface-quiet), var(--surface-quiet)), var(--surface-page); }

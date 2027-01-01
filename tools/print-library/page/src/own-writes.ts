@@ -12,12 +12,19 @@
 // that is not the last one it wrote, the file moved on without it, and
 // every link is forgotten (`saw`).
 //
+// The board's moves also write a project's write-up (`writeupOf`) and
+// `board.yaml` (`BOARD`), each in its own chain, one after the other.
+//
 // A write to both files runs in both chains, the project's first. Nothing
 // holding the supplies' chain ever waits for a project's, so the two
 // cannot wait on each other.
 
 /** The chain of `supplies.yaml`: no project's id holds a `/`. */
 export const SUPPLIES = "/supplies.yaml";
+/** The chain of `board.yaml`. */
+export const BOARD = "/board.yaml";
+/** The chain of a project's write-up. */
+export const writeupOf = (project: string) => `${project}/README.md`;
 
 interface Chain {
   next: Map<string, string>;
